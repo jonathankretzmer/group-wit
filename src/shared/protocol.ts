@@ -194,6 +194,7 @@ export type State = {
   leaderboard?: LeaderRow[];
   host?: {
     libraryIds: string[];
+    libraryNames: string[];
     promptPreview?: { id: string; text: string };
     settings: Settings;
     remainingPrompts: number;

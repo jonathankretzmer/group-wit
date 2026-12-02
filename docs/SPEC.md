@@ -59,6 +59,7 @@ A round's timed phases take **about 70 seconds** with default timings (30 s / 30
 | D19 | An answer is locked the instant it's accepted — no edits, no switching to pass. A replayed PartySocket resend of the identical text is a harmless no-op (D10); a distinct second submit is rejected (`already_answered`) | Prevents last-second answer-sniping once a player has committed; still safe under message replay |
 | D20 | A game can draw prompts from more than one library at once, picked at random from the union of their pools | Prompt IDs are already library-prefixed and unique (§10), so pooling libraries needs no new collision handling |
 | D21 | Host configures a target round count (`settings.numRounds`, default 15); `host.startRound` is refused past that count (`no_rounds_left`) rather than the game auto-ending | Keeps the existing host-driven model (RESULTS → ENDED is always an explicit `host.endGame`) while still giving a hard stop on rounds |
+| D22 | Display's join code and QR code live together in a fixed corner and stay visible in every phase, not just LOBBY | Lets latecomers join mid-game by scanning, without the host having to return to LOBBY |
 
 ---
 
@@ -99,7 +100,7 @@ Any active phase (ANSWER, VOTE, FINALE) can be cancelled with `host.cancelRound`
 
 | Phase | Default duration | Player sees | Display shows |
 |---|---|---|---|
-| LOBBY | — | "Waiting for next round", own score and rank | Code, join URL, QR code, player count, leaderboard |
+| LOBBY | — | "Waiting for next round", own score and rank | Join URL, player count, leaderboard (code + QR code are always in the corner, every phase) |
 | ANSWER | 30 s | Prompt, text box (max 80 chars), submit or edit until the deadline, small "Pass" option | Prompt, countdown, "N answered, P passed of M" |
 | VOTE | 30 s | One pair at a time, "which is funnier?", next pair as soon as a vote is cast, "done" after the cap | "Voting…", countdown, total votes cast |
 | FINALE | 10 s | The two finalist answers, pick one (finalists can't vote) | Prompt, answer A vs answer B (anonymous), countdown, "N voted" |
@@ -397,7 +398,7 @@ type State = {
   totalRounds: number;              // settings.numRounds, every role
   leaderboard?: LeaderRow[];        // top 10 for display/host; players get own row + top 3
   // role-specific
-  host?: { libraryIds: string[]; promptPreview?: { id: string; text: string }; settings: Settings; remainingPrompts: number };
+  host?: { libraryIds: string[]; libraryNames: string[]; promptPreview?: { id: string; text: string }; settings: Settings; remainingPrompts: number };
   me?: {
     nickname?: string; score: number; rank?: number;
     answered?: boolean; myAnswer?: string; passed?: boolean;   // ANSWER
@@ -475,7 +476,7 @@ type Settings = {
 
 - React + Vite + TypeScript; React Router for the four routes in §3.
 - One `useGame(code, role)` hook wraps `usePartySocket`, keeps the latest `state`, open `pair.offer`, clock offset, connection status.
-- **Display:** large type, readable when screen-shared at 720p. Join code always visible in the corner. QR code (`qrcode` npm) to `https://<host>/play/<CODE>`. Respects `prefers-reduced-motion`.
+- **Display:** large type, readable when screen-shared at 720p. Join code and a small QR code (`qrcode` npm) to `https://<host>/play/<CODE>` are always visible together in the corner, in every phase, not just LOBBY — a latecomer can join mid-game without waiting for the host to return to the lobby. Respects `prefers-reduced-motion`.
 - **Player:** mobile-first. Once submitted, an answer is shown locked ("✓ Submitted") with no way to edit or resubmit it (§5.1). A small "Pass" link lets a player opt out of answering instead (reversible by typing an answer before the deadline, which then locks it). Pair voting is two big tap targets plus a small "Skip". Shows "Reconnecting…" when the socket isn't open.
 - **Host:** console with a multi-select library picker, target round count, prompt preview + re-roll, start, advance, extend, cancel, settings, player list with kick, end game. "Open display window" button. Keep the host token out of URLs.
 - Accessibility: all actions keyboard-operable; WCAG AA contrast; timers announced with `aria-live="polite"` at 10 s and 0 s only.

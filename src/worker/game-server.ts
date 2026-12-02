@@ -892,11 +892,13 @@ export class GameServer extends Server<Env> {
   }
 
   private buildHost(sql: db.SqlFn): State["host"] {
-    const prompts = mergedPrompts(getLibraries(this.libraryIds));
+    const libraries = getLibraries(this.libraryIds);
+    const prompts = mergedPrompts(libraries);
     const used = new Set(db.listUsedPromptIds(sql));
     const remaining = prompts.filter((p) => !used.has(p.id)).length;
     return {
       libraryIds: this.libraryIds,
+      libraryNames: libraries.map((l) => l.name),
       promptPreview: this.promptPreview ?? undefined,
       settings: this.settings,
       remainingPrompts: remaining,

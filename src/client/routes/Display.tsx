@@ -10,7 +10,7 @@ export function Display() {
 
   if (!state) {
     return (
-      <div className="page">
+      <div className="page-centered">
         <p>Connecting…</p>
       </div>
     );
@@ -20,22 +20,30 @@ export function Display() {
   const phase = state.phase;
 
   return (
-    <div className="page">
-      <div className="code">{code}</div>
+    <div className="page display-page">
+      <div className="corner-cluster">
+        <span className="code">{code}</span>
+        <QrCode url={joinUrl} size={72} />
+      </div>
       <Countdown endsAt={state.phaseEndsAt} now={serverNow} />
-      {state.round && <p>Round {state.round.number} of {state.totalRounds}</p>}
+      {state.round && (
+        <span className="round-tag">
+          Round {state.round.number} of {state.totalRounds}
+        </span>
+      )}
 
       {phase === "LOBBY" && (
         <>
-          <QrCode url={joinUrl} />
-          <p>{joinUrl}</p>
+          <span className="join-url">{joinUrl}</span>
           <p>{state.playerCount} players joined</p>
         </>
       )}
 
       {phase === "ANSWER" && state.round && (
         <>
-          <p className="prompt">{state.round.prompt}</p>
+          <div className="prompt-card">
+            <p className="prompt">{state.round.prompt}</p>
+          </div>
           <p>
             {progress?.answered ?? 0} answered, {progress?.passed ?? 0} passed of {state.playerCount}
           </p>
@@ -44,14 +52,16 @@ export function Display() {
 
       {phase === "VOTE" && (
         <>
-          <p>Voting…</p>
+          <p className="panel-title">Voting…</p>
           <p>{progress?.votesCast ?? 0} votes cast</p>
         </>
       )}
 
       {phase === "FINALE" && state.round?.finalists && (
         <>
-          <p className="prompt">{state.round.prompt}</p>
+          <div className="prompt-card">
+            <p className="prompt">{state.round.prompt}</p>
+          </div>
           <div className="tap-targets">
             <div className="tap-target">{state.round.finalists.a.text}</div>
             <div className="tap-target">{state.round.finalists.b.text}</div>
@@ -70,9 +80,9 @@ export function Display() {
         <>
           <h2>Final results</h2>
           <Leaderboard rows={state.leaderboard} />
-          <p>
-            <a href="/">Back to home</a>
-          </p>
+          <a className="btn-link" href="/">
+            Back to home
+          </a>
         </>
       )}
     </div>
@@ -83,11 +93,10 @@ function Leaderboard({ rows }: { rows: LeaderRow[] }) {
   return (
     <ol className="leaderboard">
       {rows.map((r) => (
-        <li key={r.playerId}>
-          <span>
-            #{r.rank} {r.nickname}
-          </span>
-          <span>{r.score}</span>
+        <li key={r.playerId} className={r.rank === 1 ? "rank-1" : undefined}>
+          <span className="rank">#{r.rank}</span>
+          <span className="name">{r.nickname}</span>
+          <span className="score">{r.score}</span>
         </li>
       ))}
     </ol>
@@ -97,7 +106,7 @@ function Leaderboard({ rows }: { rows: LeaderRow[] }) {
 function ResultsDisplay({ results }: { results: RoundResults }) {
   if (results.void) return <p>No answers this round.</p>;
   return (
-    <div>
+    <>
       {results.finalists && (
         <div className="tap-targets">
           <div className="tap-target">
@@ -109,25 +118,25 @@ function ResultsDisplay({ results }: { results: RoundResults }) {
         </div>
       )}
       {results.finaleVoteSplit && (
-        <p>
+        <p className="round-tag">
           {results.finaleVoteSplit.a} — {results.finaleVoteSplit.b}
         </p>
       )}
       {results.topAnswers && results.topAnswers.length > 0 && (
-        <div>
-          <h3>Top answers</h3>
-          <ul className="leaderboard">
+        <div className="panel">
+          <p className="panel-title">Top answers</p>
+          <ul className="kv-list">
             {results.topAnswers.map((a) => (
               <li key={a.id}>
                 <span>
                   {a.text} — {a.authorNickname}
                 </span>
-                <span>{Math.round(a.winRate * 100)}%</span>
+                <span className="kv-value">{Math.round(a.winRate * 100)}%</span>
               </li>
             ))}
           </ul>
         </div>
       )}
-    </div>
+    </>
   );
 }

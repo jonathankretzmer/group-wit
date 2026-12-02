@@ -31,6 +31,10 @@ export function Home() {
     setLibraryIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
+  function setRounds(n: number) {
+    setNumRounds(Math.min(MAX_ROUNDS, Math.max(MIN_ROUNDS, n)));
+  }
+
   function handleJoin(e: FormEvent) {
     e.preventDefault();
     const code = joinCode.trim().toUpperCase();
@@ -58,56 +62,80 @@ export function Home() {
   }
 
   return (
-    <div className="page">
-      <h1>Group Wit</h1>
+    <div className="page page-wide">
+      <div>
+        <h1 className="brand">Group Wit</h1>
+        <p className="tagline">Write the funniest answer, vote on everyone else's, see who's funniest.</p>
+      </div>
 
-      <form onSubmit={handleJoin}>
-        <h2>Join a game</h2>
-        <input
-          type="text"
-          placeholder="Game code"
-          value={joinCode}
-          onChange={(e) => setJoinCode(e.target.value)}
-          maxLength={4}
-          autoCapitalize="characters"
-        />
-        <button type="submit">Join</button>
-      </form>
+      <div className="home-grid">
+        <form className="panel" onSubmit={handleJoin}>
+          <h2>Join a game</h2>
+          <div className="field">
+            <label htmlFor="join-code">Game code</label>
+            <input
+              id="join-code"
+              className="code-input"
+              type="text"
+              placeholder="XXXX"
+              value={joinCode}
+              onChange={(e) => setJoinCode(e.target.value)}
+              maxLength={4}
+              autoCapitalize="characters"
+            />
+          </div>
+          <button type="submit" className="btn-primary">
+            Join
+          </button>
+        </form>
 
-      <section>
-        <h2>Host a game</h2>
-        <fieldset>
-          <legend>Libraries</legend>
-          {libraries.map((l) => (
-            <label key={l.id} style={{ display: "block", textAlign: "left" }}>
+        <section className="panel">
+          <h2>Host a game</h2>
+
+          <div className="field">
+            <span className="field-label">Libraries</span>
+            <div className="library-picker">
+              {libraries.map((l) => (
+                <label className="library-card" key={l.id}>
+                  <input type="checkbox" checked={libraryIds.includes(l.id)} onChange={() => toggleLibrary(l.id)} />
+                  <span>
+                    <span className="library-name">{l.name}</span>
+                    <br />
+                    <span className="library-meta">
+                      {l.description} — {l.promptCount} prompts
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
+          </div>
+
+          <div className="field">
+            <label htmlFor="num-rounds">Rounds</label>
+            <div className="stepper">
+              <button type="button" onClick={() => setRounds(numRounds - 1)} aria-label="Fewer rounds">
+                −
+              </button>
               <input
-                type="checkbox"
-                checked={libraryIds.includes(l.id)}
-                onChange={() => toggleLibrary(l.id)}
-              />{" "}
-              {l.name} ({l.promptCount} prompts)
-            </label>
-          ))}
-        </fieldset>
-        <label>
-          Rounds:{" "}
-          <input
-            type="number"
-            min={MIN_ROUNDS}
-            max={MAX_ROUNDS}
-            value={numRounds}
-            onChange={(e) =>
-              setNumRounds(Math.min(MAX_ROUNDS, Math.max(MIN_ROUNDS, Number(e.target.value) || MIN_ROUNDS)))
-            }
-          />
-        </label>
-        <div>
-          <button onClick={handleHost} disabled={creating || libraryIds.length === 0}>
+                id="num-rounds"
+                type="number"
+                min={MIN_ROUNDS}
+                max={MAX_ROUNDS}
+                value={numRounds}
+                onChange={(e) => setRounds(Number(e.target.value) || MIN_ROUNDS)}
+              />
+              <button type="button" onClick={() => setRounds(numRounds + 1)} aria-label="More rounds">
+                +
+              </button>
+            </div>
+          </div>
+
+          <button className="btn-primary" onClick={handleHost} disabled={creating || libraryIds.length === 0}>
             {creating ? "Creating…" : "Host a game"}
           </button>
-        </div>
-        {createError && <p className="error-banner">{createError}</p>}
-      </section>
+          {createError && <p className="error-banner">{createError}</p>}
+        </section>
+      </div>
     </div>
   );
 }

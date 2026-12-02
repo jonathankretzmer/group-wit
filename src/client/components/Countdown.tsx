@@ -27,7 +27,7 @@ export function Countdown({ endsAt, now }: { endsAt?: number; now: () => number 
 
   return (
     <>
-      <div className="countdown" aria-hidden="true">
+      <div className={`countdown${secs <= 10 ? " urgent" : ""}`} aria-hidden="true">
         {secs}s
       </div>
       <div className="sr-only" aria-live="polite">
