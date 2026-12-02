@@ -1,0 +1,541 @@
+# Group Wit — Specification
+
+**Status:** v0.1 draft, ready to implement
+**Licence:** MIT
+**Stack:** Cloudflare Workers + Durable Objects (PartyServer) · PartySocket · React + Vite
+
+---
+
+## 1. Summary
+
+Group Wit is a Quiplash-style writing-and-voting game for **large groups (50–200 players)**, built for a remote audience on a video call (Microsoft Teams). Each player can play from a phone or a laptop browser.
+
+It is played in **single rounds**, typically between sprint-review demos:
+
+1. A prompt appears. **Everyone** writes an answer — or passes if they'd rather not.
+2. Every player votes on a few random **pairs** of anonymous answers on their own device.
+3. The two best answers go **head to head** on the shared screen, and everyone votes.
+4. Authors are revealed, points are awarded, and a **running leaderboard** carries across rounds.
+
+A round's timed phases take **about 70 seconds** with default timings (30 s / 30 s / 10 s); a full round including the RESULTS pause is typically under 2 minutes.
+
+### 1.1 Goals
+- Every attendee can submit an answer, not just 8 players.
+- Several games can run at the same time; players join with a short code.
+- Anyone can run it again: one host creates a game, and the scores persist across rounds in that game.
+- Open source and self-hostable in a single Cloudflare deploy.
+
+### 1.2 Non-goals for v1
+- Teams or team scoring.
+- Moderation (approval queue or word filter). §14 leaves room for it.
+- Custom prompts written by the host in the UI. Prompts come from bundled libraries.
+- Accounts or SSO. Identity is a nickname plus a browser-held player ID.
+- Choosing the next team to present. That's handled outside the game.
+
+---
+
+## 2. Decisions log
+
+| # | Decision | Rationale |
+|---|---|---|
+| D1 | One Durable Object per game, addressed by room code | Isolation, no cross-game coordination, unlimited objects |
+| D2 | Server-authoritative game logic in the DO | Timers, scoring, and preventing self-votes and double votes must not be trusted to clients |
+| D3 | PartyServer `Server` with `hibernate: true` | Idle games cost nothing; state is rebuilt from SQLite in `onStart()` |
+| D4 | SQLite storage (`ctx.storage.sql`) is the source of truth | Survives eviction; in-memory fields are a cache only |
+| D5 | Pairwise voting on devices; only the finale on the shared screen | 75 answers can't be read off a screen share; screen-share lag doesn't affect device voting |
+| D6 | Ranking by Laplace-smoothed win rate `(w+1)/(c+2)` | Simple, explainable, order-independent (unlike Elo) |
+| D7 | Scores are per person and cumulative within a game | Per requirements; no teams |
+| D8 | Prompt libraries bundled as JSON in the repo and imported at build time | Versioned, reviewable through PRs, no admin UI needed |
+| D9 | Host selects the library; each round draws a random unused prompt, with re-roll | Host keeps control without having to write prompts |
+| D10 | Idempotency through natural keys, not message-ID tables | Answer per (round, player), vote per pair, finale vote per (round, voter); PartySocket replays buffered messages on reconnect |
+| D11 | Host authenticated by a random host token (hash stored) | No accounts needed; the token stays in the host's browser |
+| D12 | Display view needs no token | It only shows public information |
+| D13 | Single package: Vite + `@cloudflare/vite-plugin` (Worker + SPA + static assets) | One dev server, one deploy, one domain |
+| D14 | No non-WebSocket fallback | PartyServer is WebSocket-only. Risk accepted, but checked first (M0) |
+| D15 | Phase names unified as `LOBBY / ANSWER / VOTE / FINALE / RESULTS / ENDED` everywhere (code, protocol, UI) | Avoids a gerund-vs-noun mismatch between internal state names and player-facing copy |
+| D16 | Tie-breaks (qualifying ranking and finale) are speed-based: the earlier `submitted_at` wins, ahead of comparison-count/co-winner fallbacks | Rewards decisive answers and gives a fair, explainable tiebreak for large groups where exact score ties are common |
+| D17 | Default phase timings shortened to ANSWER 30 s / VOTE 30 s / FINALE 10 s | Keeps rounds snappy between demos; players decide faster than the original defaults assumed |
+| D18 | Players may explicitly **pass** on a round (`answer.pass`) instead of only timing out | Faster early-advance in large groups; reversible by submitting an answer before the deadline |
+
+---
+
+## 3. Roles and surfaces
+
+| Role | Route | Auth | Purpose |
+|---|---|---|---|
+| **Host** | `/host/:code` | host token | Controls: library, prompt preview and re-roll, start round, advance or extend, kick, end game. Includes a "display mode" toggle that hides the controls. |
+| **Display** | `/display/:code` | none | Shared-screen view: join code and QR code, timers, progress, finale, results, leaderboard. Meant to be opened in a second window and screen-shared. |
+| **Player** | `/play/:code` | player ID (localStorage) | Join with nickname, answer, vote on pairs, finale vote, see own score and rank. Mobile-first, works on desktop. |
+| **Home** | `/` | none | "Join a game" (code + nickname) and "Host a game" (choose library and settings). |
+
+---
+
+## 4. Game flow
+
+### 4.1 State machine
+
+```mermaid
+stateDiagram-v2
+    [*] --> LOBBY: game created
+    LOBBY --> ANSWER: host.startRound
+    ANSWER --> VOTE: deadline | all connected players resolved (answered or passed) | host.advance
+    ANSWER --> RESULTS: < 2 answers at close (void or walkover)
+    VOTE --> FINALE: deadline | all voters exhausted pairs | host.advance
+    ANSWER --> FINALE: exactly 2 answers (skip VOTE)
+    FINALE --> RESULTS: deadline | all eligible voters voted | host.advance
+    RESULTS --> LOBBY: host.toLobby
+    RESULTS --> ANSWER: host.startRound (next round)
+    LOBBY --> ENDED: host.endGame
+    RESULTS --> ENDED: host.endGame
+    ENDED --> [*]: storage purged after expiry
+```
+
+Any active phase (ANSWER, VOTE, FINALE) can be cancelled with `host.cancelRound`. The round is marked void, no points are awarded, and the game returns to LOBBY.
+
+### 4.2 Phases
+
+| Phase | Default duration | Player sees | Display shows |
+|---|---|---|---|
+| LOBBY | — | "Waiting for next round", own score and rank | Code, join URL, QR code, player count, leaderboard |
+| ANSWER | 30 s | Prompt, text box (max 80 chars), submit or edit until the deadline, small "Pass" option | Prompt, countdown, "N answered, P passed of M" |
+| VOTE | 30 s | One pair at a time, "which is funnier?", next pair as soon as a vote is cast, "done" after the cap | "Voting…", countdown, total votes cast |
+| FINALE | 10 s | The two finalist answers, pick one (finalists can't vote) | Prompt, answer A vs answer B (anonymous), countdown, "N voted" |
+| RESULTS | until host acts | Own result: points this round, own answer's win rate, new rank | Winner reveal, vote split, both finalists' authors, top 5 qualifying answers with authors, leaderboard top 10 |
+| ENDED | — | Final rank | Final leaderboard (podium for top 3) |
+
+### 4.3 Early advance
+
+- **ANSWER → next:** when every *connected* player who was connected when the round started (or who joined during it) has either submitted an answer or passed, and at least 2 answers exist (passes don't count toward that minimum). Answers (and passes) can still be changed until the deadline, so early advance waits a **3 s grace period** after the last first resolution.
+- **VOTE → FINALE:** when every connected eligible voter has reached their pair cap or run out of pairs.
+- **FINALE → RESULTS:** when every connected eligible voter has voted.
+- Host can always `host.advance` (skip the rest of the phase) or `host.extend` (+15 s, up to 3 times per phase).
+
+### 4.4 Joining mid-round
+- Joining during LOBBY or ANSWER: can answer (or pass).
+- Joining during VOTE: can't answer, but can vote on pairs.
+- Joining during FINALE: can vote in the finale.
+- Late joiners start with 0 points.
+
+---
+
+## 5. Round rules
+
+### 5.1 Answers
+- One answer per player per round. Re-submitting before the deadline overwrites it (upsert on `(roundId, playerId)`).
+- Trimmed; 1–80 characters after trimming; whitespace runs collapsed; no HTML (always rendered as text).
+- Exact duplicate answers (case-insensitive after trimming) are allowed and scored separately.
+- A player may **pass** instead of answering (`answer.pass`). A pass earns no qualifying points but counts as that player's round resolution for early-advance (§4.3). Passing and answering are mutually exclusive per round; whichever the player does last, before the deadline, is what counts.
+
+### 5.2 Pairwise voting (qualifying)
+
+Let `A` be the set of answers in the round, `N = |A|`.
+
+| N | Behaviour |
+|---|---|
+| 0 | Round void. RESULTS shows "No answers". |
+| 1 | Walkover: the author wins the round (see scoring). Skip VOTE and FINALE. |
+| 2 | Skip VOTE; both answers go straight to FINALE. |
+| ≥ 3 | VOTE as below. |
+
+**Pair assignment** is done on the server, on demand, one pair at a time per voter:
+
+```
+eligible(v)  = answers not authored by voter v
+seen(v)      = set of unordered pairs already shown to v
+cap(v)       = min(settings.pairsPerVoter, C(|eligible(v)|, 2))
+
+nextPair(v):
+  if count(seen(v)) >= cap(v): return DONE
+  sort eligible(v) by exposure ascending, ties broken randomly
+  for x in sorted:
+    for y in sorted after x:
+      if {x,y} not in seen(v): 
+        exposure[x]++, exposure[y]++        # counted on assignment, not vote
+        randomise left/right order
+        return (x, y)
+  return DONE
+```
+
+- `exposure` is kept in memory and rebuilt from the `pairs` table in `onStart()`.
+- A voter has at most **one open pair** at a time. Reconnecting re-sends the open pair, not a new one.
+- A voter can **skip** a pair ("can't decide"). It counts as seen, with no win or comparison recorded.
+- On a vote: `comparisons++` for both answers and `wins++` for the chosen one.
+
+**Ranking:** `score(a) = (wins + 1) / (comparisons + 2)`.
+Tie-breaks, in order: earlier `answers.submitted_at` (the quicker answer wins), then more comparisons, then a deterministic shuffle seeded by `roundId`.
+The top 2 answers become the finalists.
+
+### 5.3 Finale
+- Two finalists, shown anonymously in random left/right order (the same order for everyone).
+- Every connected player except the two finalist authors can vote once (upsert on `(roundId, voterId)` before the deadline, so a vote can be changed).
+- Winner = more finale votes. **Tie:** higher qualifying score; if still tied, earlier `answers.submitted_at`; if still tied (an exact dead heat), **co-winners**.
+- If nobody votes in the finale, the winner is decided on qualifying score.
+
+---
+
+## 6. Scoring (per person, cumulative within a game)
+
+All constants live in `src/shared/scoring.ts` and can be overridden per game in `settings`.
+
+| Event | Points | Constant |
+|---|---|---|
+| Qualifying (every answer with ≥ 1 comparison) | `round(100 × score(a))` | `QUAL_MAX = 100` |
+| Reaching the finale | +100 | `FINALIST_BONUS` |
+| Finale votes | `round(300 × voteShare)` | `FINALE_POOL = 300` |
+| Clean sweep (100 % of finale votes, ≥ 3 votes) | +100 | `SWEEP_BONUS` |
+| Round winner (incl. co-winner) | +50 | `WIN_BONUS` |
+| Walkover win (N = 1) | +100 total, no other awards | `WALKOVER_POINTS` |
+| Each pairwise vote cast (not skips) | +2, capped at `pairsPerVoter` votes | `VOTE_POINTS` |
+
+- For N = 2 (no qualifying phase), qualifying points aren't awarded.
+- An answer with 0 comparisons gets 0 qualifying points.
+- `roundsWon` is tracked per player and shown on the leaderboard as a tie-breaker (points, then rounds won, then earliest join).
+- The score breakdown per player per round is stored so RESULTS can show "+137 (qualifying 62, finalist 100…)".
+
+---
+
+## 7. Architecture
+
+```
+Browser (Host / Display / Player SPA, React)
+   │  HTTPS: /api/*            WSS: /parties/game/:code?role=…
+   ▼
+Cloudflare Worker (src/worker/index.ts)
+   ├─ static assets (Vite build)
+   ├─ /api/libraries           → list bundled prompt libraries (metadata only)
+   ├─ /api/games  POST         → create game: generate code + host token, init DO
+   ├─ /api/games/:code GET     → exists? phase? (forwarded to DO onRequest)
+   └─ routePartykitRequest()   → GameServer Durable Object (one per code)
+                                   ├─ SQLite: meta, players, rounds, answers, pairs, finale_votes, used_prompts
+                                   ├─ alarms: phase deadlines + game expiry
+                                   └─ connections tagged host | display | player
+```
+
+### 7.1 Worker
+- `routePartykitRequest(request, env, { onBeforeConnect })`. `onBeforeConnect` rejects codes that don't match `^[BCDFGHJKLMNPQRSTVWXZ]{4}$` with a 404 before waking any object.
+- **Game creation** (`POST /api/games`, body `{ libraryId, settings? }`):
+  1. Generate a code from the 20 consonants above (4 chars = 160,000 codes; no vowels means no accidental words).
+  2. Generate `hostToken` (32 random bytes, base64url).
+  3. Call the DO's `init({ code, hostTokenHash, libraryId, settings })` via RPC through the stub named by the code. `init()` first checks `ctx.storage.sql` for an existing `meta.code` row; if one is already there, it returns `ALREADY_EXISTS` without touching that game's state. On `ALREADY_EXISTS`, the worker retries with a newly generated code (max 5 attempts) and only returns a code to the client once `init()` actually succeeds.
+  4. Return `{ code, hostToken }`. The client stores `hostToken` in `localStorage` under `gw:host:<code>`.
+- Rate-limit `POST /api/games` per IP (Workers Rate Limiting binding, e.g. 10/min). Check the current wrangler syntax when implementing.
+
+### 7.2 GameServer (Durable Object)
+- `export class GameServer extends Server { static options = { hibernate: true } }`
+- `onStart()`: run migrations (`CREATE TABLE IF NOT EXISTS …`), load meta, current round, players and exposure into memory.
+- `onConnect(conn, ctx)`:
+  - Not initialised → close `4004 game_not_found`.
+  - Phase ENDED and role ≠ display/host → send final state, keep it open read-only.
+  - `role=host` → check `sha256(token) === meta.hostTokenHash` (constant-time compare), else close `4001 unauthorised`.
+  - `role=player` → `conn.id` is the player ID (PartySocket `id`). If another connection with the same ID is open, close the older one with `4009 replaced`.
+  - Send `welcome` + role-filtered `state`.
+- `getConnectionTags()` → `[role]`, so it can `getConnections("host")` etc.
+- `conn.setState({ role, playerId })` (well under the 2 KB limit).
+- `onMessage`: parse JSON → validate with zod (`src/shared/protocol.ts`) → dispatch. Invalid → `error { code: "bad_message" }`.
+- **Alarms:** only one alarm per DO. Store `meta.alarmPurpose` ∈ `phase | expiry`.
+  - Entering a timed phase: `setAlarm(phaseEndsAt)`.
+  - Entering LOBBY, RESULTS or ENDED: `setAlarm(lastActivityAt + settings.expiryHours)`.
+  - `onAlarm()`: if purpose is `phase` and `now >= phaseEndsAt` → advance. If purpose is `expiry` and `now >= lastActivityAt + expiry` → close all connections `4010 expired`, then `ctx.storage.deleteAll()`.
+- **Broadcast throttling:** progress counts (answers and votes) are coalesced and sent to host and display at most every 250 ms. Phase changes are sent straight away to everyone. **M1 note:** the first implementation sends progress immediately on every event, uncoalesced; the 250 ms coalescing is deferred to M4 (hardening at 150+ players), since it's a load concern, not a correctness one.
+
+### 7.3 Clock sync
+Every `state` message includes `serverNow` (epoch ms) and `phaseEndsAt`. Clients keep `offset = serverNow − Date.now()` (smoothed) and count down to `phaseEndsAt − offset`. The server never sends ticks.
+
+### 7.4 PartySocket client settings
+- `id`: player ID from `localStorage["gw:pid:<code>"]` (nanoid, created on first join).
+- `query`: `{ role, token? }`.
+- `maxEnqueuedMessages: 20` (default is unlimited). Server-side idempotency (D10) makes replays safe.
+- On close codes 4001/4003/4004/4010 → don't reconnect; show the relevant screen.
+
+### 7.5 Location
+The DO is created near the first request (the host creating the game). `getServerByName(..., { locationHint })` can be set from the `LOCATION_HINT` env var (e.g. `afr`). Check in M0 which data centre the object actually lands in, and measure latency from Durban.
+
+**M0 result (2026-12-02):** deployed to `groupwit.kretzmer.co.za`; the edge request was served from Cloudflare's **JNB** (Johannesburg) colo (`cf-ray` suffix). A WSS round trip (connect + echo) from the build environment measured **~100ms**. Still needed: a real test from a corporate laptop/VPN and a phone on mobile data, both from Durban, per the milestone's actual done-criteria.
+
+---
+
+## 8. Data model (SQLite, per game DO)
+
+```sql
+CREATE TABLE IF NOT EXISTS meta (
+  key   TEXT PRIMARY KEY,
+  value TEXT NOT NULL            -- JSON-encoded
+);
+-- keys: code, hostTokenHash, libraryId, settings, createdAt, lastActivityAt,
+--       phase, currentRoundId, phaseEndsAt, extensionsUsed, alarmPurpose, schemaVersion
+
+CREATE TABLE IF NOT EXISTS players (
+  id         TEXT PRIMARY KEY,   -- PartySocket id
+  nickname   TEXT NOT NULL,
+  nick_key   TEXT NOT NULL UNIQUE, -- lower(trim(nickname)) for uniqueness
+  joined_at  INTEGER NOT NULL,
+  score      INTEGER NOT NULL DEFAULT 0,
+  rounds_won INTEGER NOT NULL DEFAULT 0,
+  kicked     INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS rounds (
+  id           TEXT PRIMARY KEY,
+  number       INTEGER NOT NULL,
+  prompt_id    TEXT NOT NULL,
+  prompt_text  TEXT NOT NULL,
+  status       TEXT NOT NULL,    -- active | complete | void
+  started_at   INTEGER NOT NULL,
+  ended_at     INTEGER,
+  finalist_a   TEXT,             -- answer id (display left)
+  finalist_b   TEXT,             -- answer id (display right)
+  winner_ids   TEXT              -- JSON array of player ids
+);
+
+CREATE TABLE IF NOT EXISTS answers (
+  id           TEXT PRIMARY KEY,
+  round_id     TEXT NOT NULL,
+  player_id    TEXT NOT NULL,
+  text         TEXT NOT NULL,
+  submitted_at INTEGER NOT NULL,
+  wins         INTEGER NOT NULL DEFAULT 0,
+  comparisons  INTEGER NOT NULL DEFAULT 0,
+  UNIQUE (round_id, player_id)
+);
+
+CREATE TABLE IF NOT EXISTS answer_passes (
+  round_id   TEXT NOT NULL,
+  player_id  TEXT NOT NULL,
+  passed_at  INTEGER NOT NULL,
+  PRIMARY KEY (round_id, player_id)
+);
+
+CREATE TABLE IF NOT EXISTS pairs (
+  id        TEXT PRIMARY KEY,
+  round_id  TEXT NOT NULL,
+  voter_id  TEXT NOT NULL,
+  answer_l  TEXT NOT NULL,       -- as shown left
+  answer_r  TEXT NOT NULL,
+  choice    TEXT,                -- 'l' | 'r' | 'skip' | NULL (open)
+  shown_at  INTEGER NOT NULL,
+  voted_at  INTEGER
+);
+CREATE INDEX IF NOT EXISTS pairs_voter ON pairs (round_id, voter_id);
+
+CREATE TABLE IF NOT EXISTS finale_votes (
+  round_id  TEXT NOT NULL,
+  voter_id  TEXT NOT NULL,
+  choice    TEXT NOT NULL,       -- 'a' | 'b'
+  voted_at  INTEGER NOT NULL,
+  PRIMARY KEY (round_id, voter_id)
+);
+
+CREATE TABLE IF NOT EXISTS score_events (
+  round_id  TEXT NOT NULL,
+  player_id TEXT NOT NULL,
+  kind      TEXT NOT NULL,       -- qualifying | finalist | finale | sweep | win | walkover | votes
+  points    INTEGER NOT NULL,
+  PRIMARY KEY (round_id, player_id, kind)
+);
+
+CREATE TABLE IF NOT EXISTS used_prompts (
+  prompt_id TEXT PRIMARY KEY
+);
+```
+
+- `players.score` is a denormalised sum of `score_events`. Write both in one `transactionSync`.
+- Scores are applied once, when leaving FINALE (or at walkover). The `score_events` primary key makes it idempotent if `onAlarm` runs twice.
+- Expected volume per round with 75 players: ~75 answers, ~600 pairs, ~75 finale votes. Trivial.
+
+---
+
+## 9. Protocol (`src/shared/protocol.ts`)
+
+All messages are JSON with a `type` field. Inbound messages are validated with zod. `msgId` is optional and only echoed back in `ack` or `error` so the client can match them up.
+
+### 9.1 Client → server
+
+```ts
+// any role
+type Ping        = { type: "ping" };
+
+// player
+type Join        = { type: "join"; nickname: string; msgId?: string };
+type SubmitAnswer= { type: "answer"; roundId: string; text: string; msgId?: string };
+type Pass        = { type: "answer.pass"; roundId: string; msgId?: string };
+type PairVote    = { type: "pair.vote"; pairId: string; choice: "l" | "r" | "skip"; msgId?: string };
+type FinaleVote  = { type: "finale.vote"; roundId: string; choice: "a" | "b"; msgId?: string };
+
+// host
+type SetLibrary  = { type: "host.setLibrary"; libraryId: string };       // LOBBY/RESULTS only
+type Reroll      = { type: "host.reroll" };                               // new prompt preview
+type StartRound  = { type: "host.startRound"; promptId?: string };       // defaults to current preview
+type Advance     = { type: "host.advance" };
+type Extend      = { type: "host.extend" };                               // +15 s
+type CancelRound = { type: "host.cancelRound" };
+type ToLobby     = { type: "host.toLobby" };
+type Kick        = { type: "host.kick"; playerId: string };
+type UpdateSettings = { type: "host.settings"; settings: Partial<Settings> }; // LOBBY/RESULTS only
+type EndGame     = { type: "host.endGame" };
+```
+
+### 9.2 Server → client
+
+```ts
+type Welcome = { type: "welcome"; role: Role; you?: { playerId: string; nickname?: string } };
+
+type State = {
+  type: "state";
+  serverNow: number;
+  phase: Phase;
+  phaseEndsAt?: number;
+  round?: {
+    id: string; number: number; prompt: string;
+    answerCount?: number;           // host/display
+    finalists?: { a: AnswerPublic; b: AnswerPublic };  // FINALE+
+    results?: RoundResults;         // RESULTS
+  };
+  playerCount: number;              // connected players
+  leaderboard?: LeaderRow[];        // top 10 for display/host; players get own row + top 3
+  // role-specific
+  host?: { libraryId: string; promptPreview?: { id: string; text: string }; settings: Settings; remainingPrompts: number };
+  me?: {
+    nickname?: string; score: number; rank?: number;
+    answered?: boolean; myAnswer?: string; passed?: boolean;   // ANSWER
+    canAnswer?: boolean; canVote?: boolean;
+    finaleVote?: "a" | "b";
+    lastRound?: PlayerRoundSummary;          // RESULTS
+  };
+};
+
+type PairOffer = { type: "pair.offer"; pairId: string; left: AnswerPublic; right: AnswerPublic; index: number; cap: number };
+type PairsDone = { type: "pair.done" };
+type Progress  = { type: "progress"; answered?: number; passed?: number; votesCast?: number; finaleVotes?: number; eligible?: number };
+type Ack       = { type: "ack"; msgId: string };
+type ErrorMsg  = { type: "error"; code: ErrorCode; message: string; msgId?: string };
+
+type AnswerPublic = { id: string; text: string };   // never includes author before RESULTS
+```
+
+**Error codes:** `bad_message`, `wrong_phase`, `not_joined`, `nickname_taken`, `nickname_invalid`, `answer_invalid`, `not_eligible` (e.g. finalist voting in the finale), `unknown_pair`, `already_voted`, `forbidden`, `unknown_library`, `no_prompts_left`, `game_full`.
+
+**Close codes:** `4001` unauthorised host · `4003` kicked · `4004` game not found · `4009` replaced by newer connection · `4010` game expired.
+
+### 9.3 Privacy rule
+Authors are **never** sent to anyone (including the host) before RESULTS. The display and host get counts, not texts, during ANSWER.
+
+---
+
+## 10. Prompt libraries
+
+- Location: `prompts/*.json`, validated against `prompts/library.schema.json` in CI.
+- Imported into the Worker at build time (`import.meta.glob` or explicit imports) and exposed as metadata on `/api/libraries`.
+- Format:
+
+```json
+{
+  "id": "it-classics",
+  "name": "IT Classics",
+  "description": "General developer and IT humour",
+  "version": 1,
+  "locale": "en",
+  "prompts": [
+    { "id": "itc-001", "text": "A commit message that should get you walked out of the building", "tags": ["dev"] }
+  ]
+}
+```
+
+- Prompt IDs are stable and unique within the library (`<prefix>-NNN`). Never reuse a retired ID.
+- `text` is 10–140 characters, phrased so an answer completes it. No trailing blank (`___`) is needed.
+- Selection: random from `library.prompts − used_prompts`. `host.reroll` draws another one (the re-rolled prompt is not marked used). Starting a round marks the prompt as used. When the pool is empty → `no_prompts_left` and the host is offered "Reset used prompts".
+- Changing library in LOBBY doesn't clear `used_prompts` (IDs are library-prefixed).
+
+Shipped libraries: `it-classics` (60 prompts), `sprint-life` (40 prompts).
+
+---
+
+## 11. Settings and defaults
+
+```ts
+type Settings = {
+  answerSecs: number;      // 30   (20–180)
+  voteSecs: number;        // 30   (15–120)
+  finaleSecs: number;      // 10   (10–60)
+  pairsPerVoter: number;   // 8    (3–20)
+  maxAnswerChars: number;  // 80   (20–140)
+  maxPlayers: number;      // 200  (hard cap 500)
+  expiryHours: number;     // 24
+};
+```
+
+---
+
+## 12. Client apps
+
+- React + Vite + TypeScript; React Router for the four routes in §3.
+- One `useGame(code, role)` hook wraps `usePartySocket`, keeps the latest `state`, open `pair.offer`, clock offset, connection status.
+- **Display:** large type, readable when screen-shared at 720p. Join code always visible in the corner. QR code (`qrcode` npm) to `https://<host>/play/<CODE>`. Respects `prefers-reduced-motion`.
+- **Player:** mobile-first. Submit button shows the saved state ("Saved — you can still edit"). A small "Pass" link lets a player opt out of answering (reversible by typing an answer before the deadline). Pair voting is two big tap targets plus a small "Skip". Shows "Reconnecting…" when the socket isn't open.
+- **Host:** console with library picker, prompt preview + re-roll, start, advance, extend, cancel, settings, player list with kick, end game. "Open display window" button. Keep the host token out of URLs.
+- Accessibility: all actions keyboard-operable; WCAG AA contrast; timers announced with `aria-live="polite"` at 10 s and 0 s only.
+
+---
+
+## 13. Security and abuse
+
+- Validate every inbound message with zod. Reject payloads > 2 KB.
+- Nickname: 1–20 chars after trimming, unique per game (case-insensitive), no control characters.
+- Render all user text as text (no `dangerouslySetInnerHTML`).
+- Host token: 32 random bytes; only the SHA-256 hash is stored; compared in constant time; sent as a query parameter on the WS upgrade only (not logged by the app).
+- Kicked players: `players.kicked = 1`, connection closed `4003`, rejected on reconnect with the same ID. (Rejoining with a new browser ID is possible and accepted for v1.)
+- Per-connection message rate limit in the DO: 20 msgs/s burst, 5/s sustained. Excess → `error` and drop.
+- `maxPlayers` enforced on `join` → `game_full`.
+- Game creation rate-limited per IP (§7.1). Games self-delete after `expiryHours` of inactivity.
+
+---
+
+## 14. Future (not v1, but don't block it)
+
+- **Moderation:** add an `answers.status` column (`visible | hidden`) and a `host.hideAnswer` message. Pairing and finalist selection already go through one `eligibleAnswers()` function, so hiding can be added there.
+- **Custom prompts per game:** add a `custom_prompts` table and a host UI; selection already goes through one `promptPool()` function.
+- **Teams:** add a `players.team` column and team aggregates on the leaderboard.
+- **Export results:** `GET /api/games/:code/export` (host token) → JSON/CSV.
+
+---
+
+## 15. Operations
+
+- `wrangler.jsonc`: one Worker, `durable_objects.bindings: [{ name: "Game", class_name: "GameServer" }]` (the binding is named `Game`, not `GameServer`, so PartyServer's `/parties/<binding>/<name>` routing matches the `/parties/game/:code` path used in §7), `migrations: [{ tag: "v1", new_sqlite_classes: ["GameServer"] }]`, assets directory from the Vite build.
+- Deploy to a **custom domain** (some corporate filters block `*.workers.dev`). Dev/test domain: `groupwit.kretzmer.co.za`.
+- "Deploy to Cloudflare" button in the README for self-hosters.
+- **Cost:** the Workers Free plan is expected to be enough. A rough estimate is about 1,000 billable requests for a 10-round, 75-player session, against 100k/day. On the free plan, going over a limit errors out instead of billing.
+- Logging: `console.log` structured JSON for phase transitions and errors only. No answer text in logs.
+
+---
+
+## 16. Testing
+
+| Layer | Tooling | What |
+|---|---|---|
+| Unit | Vitest | `pairing.ts` (exposure balance, never self-pair, cap, no repeats), `scoring.ts` (all edge cases in §5–6), `ranking`, code generator, validators |
+| DO integration | `@cloudflare/vitest-plugin` | Full round with simulated sockets; hibernation round-trip (evict → `onStart` rebuild → continue); alarm double-fire idempotency; reconnect replay of buffered votes |
+| Load | `scripts/load-test.ts` (Node + `partysocket` + `ws`) | 150 bots join one game, answer, vote with random delays, finale vote. Check: no errors, phase advances on time, p95 server round-trip < 300 ms from SA |
+| Manual | Two-person dry run on Teams | Screen-share legibility, audio off, QR scan from screen, corporate laptop on VPN |
+
+**Pairing property test:** for N ∈ {3, 5, 20, 75} and V = N voters each doing the full cap, the max−min exposure difference across answers is ≤ 2.
+
+---
+
+## 17. Milestones
+
+| # | Milestone | Done when |
+|---|---|---|
+| **M0** | **Connectivity spike** | Minimal PartyServer echo deployed to a custom domain. WebSocket connects from an SA Home Loans laptop on the corporate network/VPN and from a phone on mobile data. DO location and latency recorded. **If WebSockets are blocked on the corporate network, stop and revisit D14.** |
+| M1 | Server core | DO with schema, join, the full state machine with alarms, pairing, scoring; unit and integration tests green |
+| M2 | Player + display UI | Playable end to end locally with 3 browsers |
+| M3 | Host console | Library selection, re-roll, advance, extend, cancel, kick, end game |
+| M4 | Hardening | Load test at 150 bots passes; rate limits; expiry; reconnect UX |
+| M5 | OSS release | README, deploy button, screenshots, CI (lint, typecheck, test, prompt schema validation) |
+
+---
+
+## 18. Open questions
+
+1. Should players be able to see the full list of answers with authors after RESULTS (a "gallery")? Default: no, only the top 5.
+2. Should the display leaderboard show more than the top 10 (e.g. scrolling through everyone at the end of the game)? Default: top 10 plus "and N more".
+3. Do we want a sound or attention cue on the display when a phase changes? (Teams sharing needs "Include sound".)
