@@ -1,0 +1,170 @@
+{
+  "$schema": "./library.schema.json",
+  "id": "sprint-life",
+  "name": "Sprint Life",
+  "description": "Agile ceremonies, backlogs and the joys of delivery",
+  "version": 1,
+  "locale": "en",
+  "prompts": [
+    {
+      "id": "spl-001",
+      "text": "The real reason this story rolled over three sprints"
+    },
+    {
+      "id": "spl-002",
+      "text": "A new Jira status we desperately need"
+    },
+    {
+      "id": "spl-003",
+      "text": "The one acceptance criterion every story secretly has"
+    },
+    {
+      "id": "spl-004",
+      "text": "A rejected name for our next release"
+    },
+    {
+      "id": "spl-005",
+      "text": "What \"Definition of Done\" means at 4pm on a Friday"
+    },
+    {
+      "id": "spl-006",
+      "text": "The worst thing to say at the start of a sprint review"
+    },
+    {
+      "id": "spl-007",
+      "text": "What a story point is actually measuring"
+    },
+    {
+      "id": "spl-008",
+      "text": "A new Agile ceremony nobody asked for"
+    },
+    {
+      "id": "spl-009",
+      "text": "An honest explanation for that flat line on the burndown chart"
+    },
+    {
+      "id": "spl-010",
+      "text": "What the Product Owner hears when a developer says \"it's nearly done\""
+    },
+    {
+      "id": "spl-011",
+      "text": "What developers hear when the Product Owner says \"just a small change\""
+    },
+    {
+      "id": "spl-012",
+      "text": "A retrospective action item that will never get done"
+    },
+    {
+      "id": "spl-013",
+      "text": "The worst possible sprint goal"
+    },
+    {
+      "id": "spl-014",
+      "text": "A realistic estimate for a \"quick fix\""
+    },
+    {
+      "id": "spl-015",
+      "text": "Something you should never put on the sprint board"
+    },
+    {
+      "id": "spl-016",
+      "text": "A new card for the planning poker deck"
+    },
+    {
+      "id": "spl-017",
+      "text": "What really happens in stand-up after the cameras go off"
+    },
+    {
+      "id": "spl-018",
+      "text": "The worst possible demo for a sprint review"
+    },
+    {
+      "id": "spl-019",
+      "text": "An honest caption for our velocity chart"
+    },
+    {
+      "id": "spl-020",
+      "text": "The most dangerous words in a refinement session"
+    },
+    {
+      "id": "spl-021",
+      "text": "A user story written by the office cat"
+    },
+    {
+      "id": "spl-022",
+      "text": "What the Scrum Master is really writing in that notebook"
+    },
+    {
+      "id": "spl-023",
+      "text": "A fortune cookie message for the next sprint"
+    },
+    {
+      "id": "spl-024",
+      "text": "What \"blocked\" really means"
+    },
+    {
+      "id": "spl-025",
+      "text": "A sign the sprint is going well. Suspiciously well."
+    },
+    {
+      "id": "spl-026",
+      "text": "The worst thing to hear from QA two hours before release"
+    },
+    {
+      "id": "spl-027",
+      "text": "What the backlog will look like in 2035"
+    },
+    {
+      "id": "spl-028",
+      "text": "A new rule for stand-up meetings"
+    },
+    {
+      "id": "spl-029",
+      "text": "A secret skill every tech lead has"
+    },
+    {
+      "id": "spl-030",
+      "text": "The perfect excuse for a story with no acceptance criteria"
+    },
+    {
+      "id": "spl-031",
+      "text": "What the \"Won't Do\" column really contains"
+    },
+    {
+      "id": "spl-032",
+      "text": "The worst possible name for a scrum team"
+    },
+    {
+      "id": "spl-033",
+      "text": "A motivational poster for the dev team"
+    },
+    {
+      "id": "spl-034",
+      "text": "What's really behind that story labelled \"spike\""
+    },
+    {
+      "id": "spl-035",
+      "text": "The real reason we need another meeting"
+    },
+    {
+      "id": "spl-036",
+      "text": "An honest definition of \"technical debt\""
+    },
+    {
+      "id": "spl-037",
+      "text": "The most valuable thing nobody ever demos at sprint review"
+    },
+    {
+      "id": "spl-038",
+      "text": "What stakeholders think we do all day"
+    },
+    {
+      "id": "spl-039",
+      "text": "A new metric management will start tracking next quarter"
+    },
+    {
+      "id": "spl-040",
+      "text": "The last line of a sprint review that went badly"
+    }
+  ]
+}

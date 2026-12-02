@@ -1,0 +1,250 @@
+{
+  "$schema": "./library.schema.json",
+  "id": "it-classics",
+  "name": "IT Classics",
+  "description": "General developer, ops and IT-support humour",
+  "version": 1,
+  "locale": "en",
+  "prompts": [
+    {
+      "id": "itc-001",
+      "text": "A commit message that should get you walked out of the building"
+    },
+    {
+      "id": "itc-002",
+      "text": "What \"it works on my machine\" really means"
+    },
+    {
+      "id": "itc-003",
+      "text": "The worst possible name for a microservice"
+    },
+    {
+      "id": "itc-004",
+      "text": "What the production server whispers at 3am"
+    },
+    {
+      "id": "itc-005",
+      "text": "The real reason the build is red"
+    },
+    {
+      "id": "itc-006",
+      "text": "A terrible name for the office Wi-Fi network"
+    },
+    {
+      "id": "itc-007",
+      "text": "The most dangerous button in the admin console"
+    },
+    {
+      "id": "itc-008",
+      "text": "What IT support really means by \"have you tried turning it off and on again?\""
+    },
+    {
+      "id": "itc-009",
+      "text": "An error message that was rejected for being too honest"
+    },
+    {
+      "id": "itc-010",
+      "text": "The one thing you should never put in a config file"
+    },
+    {
+      "id": "itc-011",
+      "text": "A new HTTP status code we desperately need"
+    },
+    {
+      "id": "itc-012",
+      "text": "The worst thing to find in the logs on a Monday morning"
+    },
+    {
+      "id": "itc-013",
+      "text": "What the original developer left in the comments of the legacy system"
+    },
+    {
+      "id": "itc-014",
+      "text": "The real reason the VPN is slow today"
+    },
+    {
+      "id": "itc-015",
+      "text": "An honest caption for our architecture diagram"
+    },
+    {
+      "id": "itc-016",
+      "text": "A conference talk title nobody wants to attend"
+    },
+    {
+      "id": "itc-017",
+      "text": "What the cloud bill is trying to tell us"
+    },
+    {
+      "id": "itc-018",
+      "text": "A terrible idea for a new keyboard shortcut"
+    },
+    {
+      "id": "itc-019",
+      "text": "The worst possible password policy"
+    },
+    {
+      "id": "itc-020",
+      "text": "Something you should never say during a production incident"
+    },
+    {
+      "id": "itc-021",
+      "text": "The secret ingredient in spaghetti code"
+    },
+    {
+      "id": "itc-022",
+      "text": "The tech buzzword everyone will be using in 2030"
+    },
+    {
+      "id": "itc-023",
+      "text": "What the printer is actually thinking"
+    },
+    {
+      "id": "itc-024",
+      "text": "The least helpful line of documentation ever written"
+    },
+    {
+      "id": "itc-025",
+      "text": "A sign your code review is not going well"
+    },
+    {
+      "id": "itc-026",
+      "text": "The worst feature to ship on a Friday afternoon"
+    },
+    {
+      "id": "itc-027",
+      "text": "A new law of software engineering, named after you"
+    },
+    {
+      "id": "itc-028",
+      "text": "What really lives in the node_modules folder"
+    },
+    {
+      "id": "itc-029",
+      "text": "An unexpected side effect of this week's deploy"
+    },
+    {
+      "id": "itc-030",
+      "text": "The real meaning of \"temporary fix\""
+    },
+    {
+      "id": "itc-031",
+      "text": "A browser extension nobody asked for"
+    },
+    {
+      "id": "itc-032",
+      "text": "The worst thing to accidentally screen-share on a Teams call"
+    },
+    {
+      "id": "itc-033",
+      "text": "What the AI coding assistant secretly thinks of your code"
+    },
+    {
+      "id": "itc-034",
+      "text": "A terrible name for a new programming language"
+    },
+    {
+      "id": "itc-035",
+      "text": "A sentence that would make any DBA faint"
+    },
+    {
+      "id": "itc-036",
+      "text": "The worst possible place to keep the backups"
+    },
+    {
+      "id": "itc-037",
+      "text": "What \"it's a five-minute job\" really means"
+    },
+    {
+      "id": "itc-038",
+      "text": "A rejected emoji for the dev team's chat channel"
+    },
+    {
+      "id": "itc-039",
+      "text": "The worst alert to receive while on leave"
+    },
+    {
+      "id": "itc-040",
+      "text": "The most useless job title in tech"
+    },
+    {
+      "id": "itc-041",
+      "text": "A warning label that should come with every legacy system"
+    },
+    {
+      "id": "itc-042",
+      "text": "The real reason the server room is so cold"
+    },
+    {
+      "id": "itc-043",
+      "text": "An unhelpful answer to \"How long will it take?\""
+    },
+    {
+      "id": "itc-044",
+      "text": "Something you'd find in the \"misc\" folder of a 15-year-old codebase"
+    },
+    {
+      "id": "itc-045",
+      "text": "The most passive-aggressive code review comment"
+    },
+    {
+      "id": "itc-046",
+      "text": "A feature request from the strangest customer ever"
+    },
+    {
+      "id": "itc-047",
+      "text": "What the firewall is really protecting us from"
+    },
+    {
+      "id": "itc-048",
+      "text": "A new slogan for the IT helpdesk"
+    },
+    {
+      "id": "itc-049",
+      "text": "The worst way to announce a system outage"
+    },
+    {
+      "id": "itc-050",
+      "text": "A tagline for a dating app for developers"
+    },
+    {
+      "id": "itc-051",
+      "text": "What your rubber duck has learned from years of debugging"
+    },
+    {
+      "id": "itc-052",
+      "text": "A bad excuse for missing a deadline"
+    },
+    {
+      "id": "itc-053",
+      "text": "The worst possible name for an API endpoint"
+    },
+    {
+      "id": "itc-054",
+      "text": "A new item for the IT onboarding pack"
+    },
+    {
+      "id": "itc-055",
+      "text": "What happens when you finally delete that one line of code nobody understands"
+    },
+    {
+      "id": "itc-056",
+      "text": "A terrible mascot for our tech stack"
+    },
+    {
+      "id": "itc-057",
+      "text": "The ideal soundtrack for a database migration"
+    },
+    {
+      "id": "itc-058",
+      "text": "Today's horoscope for a junior developer"
+    },
+    {
+      "id": "itc-059",
+      "text": "What load-shedding and our release schedule have in common"
+    },
+    {
+      "id": "itc-060",
+      "text": "A movie title about a software project gone wrong"
+    }
+  ]
+}
