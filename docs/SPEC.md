@@ -60,6 +60,10 @@ A round's timed phases take **about 70 seconds** with default timings (30 s / 30
 | D20 | A game can draw prompts from more than one library at once, picked at random from the union of their pools | Prompt IDs are already library-prefixed and unique (§10), so pooling libraries needs no new collision handling |
 | D21 | Host configures a target round count (`settings.numRounds`, default 15); `host.startRound` is refused past that count (`no_rounds_left`) rather than the game auto-ending | Keeps the existing host-driven model (RESULTS → ENDED is always an explicit `host.endGame`) while still giving a hard stop on rounds |
 | D22 | Display's join code and QR code live together in a fixed corner and stay visible in every phase, not just LOBBY | Lets latecomers join mid-game by scanning, without the host having to return to LOBBY |
+| D23 | Rate limiting is an in-memory per-connection token bucket (20 burst, refilling at 5/s), not persisted | It's a soft abuse guard, not game state (D4); losing a bucket on hibernation just means a fresh allowance, which is an acceptable, self-correcting failure mode |
+| D24 | Progress broadcasts (§7.2) are coalesced with a single in-memory 250 ms debounce timer per DO, not a persisted schedule | Same reasoning as D23: at most one broadcast is lost per hibernation, and the next answer/vote re-triggers it |
+
+
 
 ---
 
@@ -553,12 +557,26 @@ Green: 34 unit tests (pairing/scoring/gamecode) + 4 DO-integration tests (`@clou
 Typecheck, `vitest run` (34 tests), `vitest run -c vitest.workers.config.ts` (4 DO-integration tests) and `vite build` (both the Worker and client bundles) are all clean. Not yet done: an actual 3-browser manual run — Claude's browser-automation tool could not reach `localhost:5173` in this sandbox (plain `curl` got a 200; the extension's `navigate` call did not), so the done-criterion "playable end to end locally with 3 browsers" needs a human pass (`pnpm run dev`, then open `/`, `/host/:code`, `/play/:code` and `/display/:code` in separate tabs).
 
 Deferred out of M1, tracked for later milestones:
-- Progress-broadcast 250 ms coalescing (§7.2) — sent uncoalesced for now; M4.
 - Hibernation round-trip and alarm-double-fire-idempotency integration tests (§16) — not yet written.
-- `/api/games` and `/api/libraries` Worker HTTP endpoints (§7.1) — the DO itself is fully covered via direct RPC/WS; the HTTP layer in front of it is still the M0 stub.
-- Per-connection rate limiting (§13) — M4.
 - A rare edge case: if a player joins in the last 3 s grace window of ANSWER, the early-advance deadline doesn't un-shorten.
 - `host.resetUsedPrompts` (§10, "the host is offered 'Reset used prompts'") has no corresponding protocol message yet — a pre-existing gap between §10's prose and §9.1's message list, not newly introduced.
+
+**M3 result (2026-12-02):** Closed the gap §12 already specified for the Host console but M2 deferred:
+
+- `State.host` gained `players: { id, nickname, score, connected }[]` (host-only; never sent to Display or Player). `Host.tsx` renders it as a panel with a kick button per row, sending the already-implemented `host.kick`.
+- `Host.tsx` gained a "Settings" panel (LOBBY/RESULTS only, same gate as re-roll/start) that re-sends `host.setLibraries` and `host.settings` — the server side of both was already in place from M1, only the console UI was missing.
+
+3 new DO-integration tests: host.setLibraries/host.settings update the host's view; the players list is correct and `host.kick` disconnects with 4003; a flooding connection gets `rate_limited` (see M4). Typecheck, 41 unit tests, 10 DO-integration tests, and the build are all clean.
+
+**M4 result (2026-12-02):** Hardening items from §13/§7.2, in order:
+
+- **Rate limiting** (§13): a per-connection, in-memory token bucket in `GameServer` (20 burst, 5/s refill; D23) checked on every `onMessage` before parsing. Excess messages get a `rate_limited` error and are dropped, not closed. Covered by a DO-integration test (flood past 20 → `rate_limited`).
+- **Progress coalescing** (§7.2, D24): `broadcastProgress()` now debounces to one send per 250 ms per DO instead of firing on every single answer/vote.
+- **Reconnect UX**: Player, Host and Display all show a plain "Reconnecting…" line whenever `status !== "open"` and the connection isn't in a terminal close state — `partysocket` already auto-reconnects; this just surfaces that it's doing so.
+- **Expiry**: already fully implemented in M1 (`scheduleExpiry`/`onAlarm` purpose `"expiry"` → `ctx.storage.deleteAll()`); verified it's still intact, no changes needed.
+- **Load test** (`scripts/load-test.ts`, Node + `partysocket` + `ws`, no new runtime deps beyond `ws`): drives one DO through N rounds with up to 150 simulated players, measuring ack round-trip latency and phase-deadline misses. At 150 bots against **local dev** (`vite dev`'s in-process Workers runtime): the round completed correctly end to end with **0 errors and 0 phase-deadline misses**, but **p95 ack latency was ~2.4 s**, well over the §16 target of 300 ms. Joining 150 players serially is the bottleneck — each `join` still broadcasts full state to every connection (a pre-existing O(n²) cost from M1, not something this change introduced), and local dev's Durable Object SQLite shim is known to be markedly slower than the real edge. Correctness at 150 players is therefore verified; the latency criterion needs a re-run against the deployed `groupwit.kretzmer.co.za` origin (`pnpm run load-test -- --origin https://groupwit.kretzmer.co.za --bots 150 --rounds 3`) before M4's done-criteria can be called fully met, and the O(n²) join-broadcast is worth revisiting (e.g. coalescing join broadcasts the way D24 now coalesces progress) if production numbers are also poor. This session's sandbox has no network route to Cloudflare's API (`wrangler whoami` fails with `fetch failed`, the same restriction that blocked `npm`/`pnpm` registry access elsewhere in this session), so that deploy and re-run has to happen from an unrestricted machine — tracked as still open.
+
+**M5 result (2026-12-02):** `.github/workflows/ci.yml` runs on every push/PR: typecheck, `scripts/validate-prompts.ts` (a small dependency-free JSON-Schema-subset interpreter for `prompts/library.schema.json`, plus a cross-file check that prompt IDs are globally unique per D20), both test suites, and the build. README gained a "Deploy to Cloudflare" button (`deploy.workers.cloudflare.com`) and a Development section listing the test/load-test/validate commands. Not done: **lint** — there is no linter installed in this repo (no network access in this session to add one), so CI currently covers typecheck/test/prompt-validation/build but not a lint step; and **screenshots** — this session's browser-automation tool could not reach `localhost` in its sandbox (the same gap noted in M2), so no screenshots were captured for the README. Both are open follow-ups for a human or a differently-sandboxed session.
 
 ---
 
