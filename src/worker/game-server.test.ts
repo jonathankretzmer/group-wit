@@ -14,6 +14,7 @@ type Client = {
   messages: Msg[];
   send: (msg: object) => void;
   waitFor: (pred: (m: Msg) => boolean, timeoutMs?: number) => Promise<Msg>;
+  waitForClose: (timeoutMs?: number) => Promise<number>;
 };
 
 async function connect(code: string, query: string): Promise<Client> {
@@ -28,6 +29,8 @@ async function connect(code: string, query: string): Promise<Client> {
 
   const messages: Msg[] = [];
   const waiters: { pred: (m: Msg) => boolean; resolve: (m: Msg) => void }[] = [];
+  let closeCode: number | null = null;
+  const closeWaiters: ((code: number) => void)[] = [];
   ws.addEventListener("message", (ev: MessageEvent) => {
     const data = JSON.parse(ev.data as string) as Msg;
     messages.push(data);
@@ -37,6 +40,10 @@ async function connect(code: string, query: string): Promise<Client> {
         waiters.splice(i, 1);
       }
     }
+  });
+  ws.addEventListener("close", (ev: CloseEvent) => {
+    closeCode = ev.code;
+    while (closeWaiters.length) closeWaiters.shift()!(ev.code);
   });
 
   return {
@@ -54,6 +61,16 @@ async function connect(code: string, query: string): Promise<Client> {
             clearTimeout(timer);
             resolve(m);
           },
+        });
+      });
+    },
+    waitForClose(timeoutMs = 4000) {
+      if (closeCode !== null) return Promise.resolve(closeCode);
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("timeout waiting for close")), timeoutMs);
+        closeWaiters.push((code) => {
+          clearTimeout(timer);
+          resolve(code);
         });
       });
     },
@@ -259,5 +276,56 @@ describe("GameServer: full round over simulated sockets", () => {
     host.send({ type: "host.startRound" });
     const err = await host.waitFor((m) => m.type === "error");
     expect(err.code).toBe("no_rounds_left");
+  });
+
+  it("host.setLibraries and host.settings update the host's view in LOBBY", async () => {
+    const code = newCode();
+    await initGame(code, "secret", { libraryIds: ["it-classics"] });
+    const host = await connect(code, "role=host&token=secret");
+    await host.waitFor((m) => isState(m, "LOBBY") && m.host !== undefined);
+
+    host.send({ type: "host.setLibraries", libraryIds: ["it-classics", "sprint-life"] });
+    const afterLibs = await host.waitFor(
+      (m) => isState(m, "LOBBY") && (m.host as { libraryIds: string[] }).libraryIds.length === 2,
+    );
+    expect((afterLibs.host as { libraryNames: string[] }).libraryNames).toEqual(["IT Classics", "Sprint Life"]);
+
+    host.send({ type: "host.settings", settings: { numRounds: 3 } });
+    const afterSettings = await host.waitFor((m) => m.totalRounds === 3);
+    expect(afterSettings.totalRounds).toBe(3);
+  });
+
+  it("lists connected players to the host, and host.kick disconnects one", async () => {
+    const code = newCode();
+    await initGame(code, "secret");
+    const host = await connect(code, "role=host&token=secret");
+    const p1 = await connect(code, "role=player&_pk=p1");
+    p1.send({ type: "join", nickname: "Alice" });
+
+    const withPlayer = await host.waitFor(
+      (m) => m.type === "state" && (m.host as { players?: unknown[] } | undefined)?.players?.length === 1,
+    );
+    type HostPlayer = { id: string; nickname: string; score: number; connected: boolean };
+    const players = (withPlayer.host as { players: HostPlayer[] }).players;
+    expect(players[0]).toMatchObject({ nickname: "Alice", score: 0, connected: true });
+
+    host.send({ type: "host.kick", playerId: players[0].id });
+    expect(await p1.waitForClose()).toBe(4003);
+
+    const afterKick = await host.waitFor(
+      (m) => m.type === "state" && (m.host as { players: unknown[] }).players.length === 0,
+    );
+    expect((afterKick.host as { players: unknown[] }).players).toEqual([]);
+  });
+
+  it("rate limits a connection that floods past the burst allowance", async () => {
+    const code = newCode();
+    await initGame(code, "secret");
+    const host = await connect(code, "role=host&token=secret");
+    await host.waitFor((m) => isState(m, "LOBBY") && m.host !== undefined);
+
+    for (let i = 0; i < 25; i++) host.send({ type: "ping" });
+    const err = await host.waitFor((m) => m.type === "error" && m.code === "rate_limited");
+    expect(err).toBeTruthy();
   });
 });

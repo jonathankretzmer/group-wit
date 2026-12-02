@@ -100,6 +100,7 @@ export function Player() {
           Round {state!.round.number} of {state!.totalRounds}
         </span>
       )}
+      {status !== "open" && <p className="round-tag">Reconnecting…</p>}
       {error && <p className="error-banner">{error.message}</p>}
 
       {phase === "LOBBY" && <p>Waiting for the next round…</p>}

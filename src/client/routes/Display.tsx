@@ -6,7 +6,7 @@ import type { LeaderRow, RoundResults } from "../../shared/protocol";
 
 export function Display() {
   const { code = "" } = useParams();
-  const { state, progress, serverNow } = useGame(code, "display");
+  const { state, progress, status, serverNow } = useGame(code, "display");
 
   if (!state) {
     return (
@@ -31,6 +31,7 @@ export function Display() {
           Round {state.round.number} of {state.totalRounds}
         </span>
       )}
+      {status !== "open" && <p className="round-tag">Reconnecting…</p>}
 
       {phase === "LOBBY" && (
         <>

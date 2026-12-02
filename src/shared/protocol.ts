@@ -124,6 +124,7 @@ export const ERROR_CODES = [
   "no_rounds_left",
   "already_answered",
   "game_full",
+  "rate_limited",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -198,6 +199,7 @@ export type State = {
     promptPreview?: { id: string; text: string };
     settings: Settings;
     remainingPrompts: number;
+    players: { id: string; nickname: string; score: number; connected: boolean }[];
   };
   me?: {
     nickname?: string;

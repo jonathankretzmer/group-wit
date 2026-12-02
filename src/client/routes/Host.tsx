@@ -1,15 +1,23 @@
+import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useGame } from "../useGame";
 import { getHostToken } from "../idStore";
 import { Countdown } from "../components/Countdown";
+import type { State } from "../../shared/protocol";
+
+type LibraryMeta = { id: string; name: string; description: string; promptCount: number };
+
+const MIN_ROUNDS = 1;
+const MAX_ROUNDS = 50;
 
 export function Host() {
   const navigate = useNavigate();
   const { code = "" } = useParams();
   const token = getHostToken(code);
-  const { state, progress, error, terminalCode, send, serverNow } = useGame(code, "host", {
+  const { state, progress, error, status, terminalCode, send, serverNow } = useGame(code, "host", {
     token: token ?? undefined,
   });
+  const [settingsOpen, setSettingsOpen] = useState(false);
 
   if (!token) {
     return (
@@ -62,6 +70,7 @@ export function Host() {
         <Countdown endsAt={state.phaseEndsAt} now={serverNow} />
       </div>
 
+      {status !== "open" && <p className="round-tag">Reconnecting…</p>}
       {error && <p className="error-banner">{error.message}</p>}
 
       <div className="stat-row">
@@ -112,8 +121,24 @@ export function Host() {
               ) : (
                 <span className="round-tag">All {state.totalRounds} rounds complete</span>
               )}
+              <button className="btn-quiet" onClick={() => setSettingsOpen((v) => !v)}>
+                {settingsOpen ? "Close settings" : "Settings"}
+              </button>
             </div>
           </div>
+        )}
+
+        {canStart && settingsOpen && state.host && (
+          <SettingsPanel
+            key={phase}
+            currentLibraryIds={state.host.libraryIds}
+            currentNumRounds={state.host.settings.numRounds}
+            onSave={(libraryIds, numRounds) => {
+              send({ type: "host.setLibraries", libraryIds });
+              send({ type: "host.settings", settings: { numRounds } });
+              setSettingsOpen(false);
+            }}
+          />
         )}
 
         {inRound && (
@@ -131,6 +156,8 @@ export function Host() {
           </div>
         )}
 
+        {state.host && state.host.players.length > 0 && <PlayerList players={state.host.players} send={send} />}
+
         <div className="panel">
           <p className="panel-title">{phase === "ENDED" ? "Game over" : "Danger zone"}</p>
           <div className="control-group">
@@ -146,6 +173,105 @@ export function Host() {
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+function PlayerList({
+  players,
+  send,
+}: {
+  players: NonNullable<State["host"]>["players"];
+  send: (msg: { type: "host.kick"; playerId: string }) => void;
+}) {
+  return (
+    <div className="panel">
+      <p className="panel-title">Players ({players.length})</p>
+      <ul className="kv-list">
+        {players.map((p) => (
+          <li key={p.id}>
+            <span>
+              {p.connected ? "●" : "○"} {p.nickname} <span className="kv-value">{p.score}</span>
+            </span>
+            <button className="btn-danger" onClick={() => send({ type: "host.kick", playerId: p.id })}>
+              Kick
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+
+function SettingsPanel({
+  currentLibraryIds,
+  currentNumRounds,
+  onSave,
+}: {
+  currentLibraryIds: string[];
+  currentNumRounds: number;
+  onSave: (libraryIds: string[], numRounds: number) => void;
+}) {
+  const [libraries, setLibraries] = useState<LibraryMeta[]>([]);
+  const [libraryIds, setLibraryIds] = useState<string[]>(currentLibraryIds);
+  const [numRounds, setNumRounds] = useState(currentNumRounds);
+
+  useEffect(() => {
+    fetch("/api/libraries")
+      .then((r) => r.json())
+      .then((data) => setLibraries(data as LibraryMeta[]));
+  }, []);
+
+  function toggleLibrary(id: string) {
+    setLibraryIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
+  }
+
+  function setRounds(n: number) {
+    setNumRounds(Math.min(MAX_ROUNDS, Math.max(MIN_ROUNDS, n)));
+  }
+
+  return (
+    <div className="panel">
+      <p className="panel-title">Settings</p>
+      <div className="field">
+        <span className="field-label">Libraries</span>
+        <div className="library-picker">
+          {libraries.map((l) => (
+            <label className="library-card" key={l.id}>
+              <input type="checkbox" checked={libraryIds.includes(l.id)} onChange={() => toggleLibrary(l.id)} />
+              <span>
+                <span className="library-name">{l.name}</span>
+                <br />
+                <span className="library-meta">
+                  {l.description} — {l.promptCount} prompts
+                </span>
+              </span>
+            </label>
+          ))}
+        </div>
+      </div>
+      <div className="field">
+        <label htmlFor="host-num-rounds">Rounds</label>
+        <div className="stepper">
+          <button type="button" onClick={() => setRounds(numRounds - 1)} aria-label="Fewer rounds">
+            −
+          </button>
+          <input
+            id="host-num-rounds"
+            type="number"
+            min={MIN_ROUNDS}
+            max={MAX_ROUNDS}
+            value={numRounds}
+            onChange={(e) => setRounds(Number(e.target.value) || MIN_ROUNDS)}
+          />
+          <button type="button" onClick={() => setRounds(numRounds + 1)} aria-label="More rounds">
+            +
+          </button>
+        </div>
+      </div>
+      <button className="btn-primary" disabled={libraryIds.length === 0} onClick={() => onSave(libraryIds, numRounds)}>
+        Save settings
+      </button>
     </div>
   );
 }
