@@ -27,10 +27,9 @@
     { "id": "hpit-026", "text": "The Nimbus 2000's new firmware update adds ___" },
     { "id": "hpit-028", "text": "Voldemort's actual LinkedIn headline: '___'" },
     { "id": "hpit-029", "text": "The Unforgivable Curse, Excrucio, is only justified for ___" },
-    { "id": "hpit-031", "text": "The real reason the Chamber of Secrets has better uptime than our servers is ___" },
-    { "id": "hpit-032", "text": "A new Hogwarts elective: Introduction to Rubber Duck Debugging" },
+    { "id": "hpit-032", "text": "A new Hogwarts elective: ___" },
     { "id": "hpit-034", "text": "The Polyjuice Potion side effect nobody mentions: ___" },
-    { "id": "hpit-035", "text": "What Professor Trelawney predicts about this sprint" },
+    { "id": "hpit-035", "text": "What Professor Trelawney predicts about next sprint: ___" },
     { "id": "hpit-036", "text": "Ask the Room of Requirement for ___ and you get a server closet" },
     { "id": "hpit-037", "text": "The real reason Filch hates the new ticketing system" },
     { "id": "hpit-038", "text": "What the Goblet of Fire actually selects: ___" },
@@ -39,10 +38,10 @@
     { "id": "hpit-041", "text": "The real spell behind 'have you tried turning it off and on again' is ___" },
     { "id": "hpit-042", "text": "The Weasley twins' ___ definitely violates the acceptable use policy" },
     { "id": "hpit-044", "text": "The true horror in Hagrid's attempt at writing documentation" },
-    { "id": "hpit-046", "text": "The real reason the Hogwarts Express is always delayed: a failed deployment" },
+    { "id": "hpit-046", "text": "The real reason the Hogwarts Express is always delayed: ___" },
     { "id": "hpit-047", "text": "What a Boggart turns into for a Tester" },
     { "id": "hpit-048", "text": "Dobby keeps freeing production servers because ___" },
-    { "id": "hpit-049", "text": "What a Pensieve shows when you replay yesterday's incident call" },
-    { "id": "hpit-050", "text": "The Sorting Hat's honest opinion of your pull request" }
+    { "id": "hpit-049", "text": "Dumbledore's Pensieve is actually filled with ___" },
+    { "id": "hpit-050", "text": "The Sorting Hat's honest opinion of your merge request" }
   ]
 }
