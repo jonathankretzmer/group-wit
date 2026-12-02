@@ -1,5 +1,6 @@
 import { env, exports } from "cloudflare:workers";
 import { describe, expect, it } from "vitest";
+import { generateGameCode } from "../shared/gamecode";
 
 async function sha256Hex(input: string): Promise<string> {
   const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input));
@@ -59,17 +60,26 @@ async function connect(code: string, query: string): Promise<Client> {
   };
 }
 
-async function initGame(code: string, hostToken: string) {
+async function initGame(
+  code: string,
+  hostToken: string,
+  opts?: { libraryIds?: string[]; settings?: Record<string, unknown> },
+) {
   const id = env.Game!.idFromName(code);
   const stub = env.Game!.get(id);
   const hostTokenHash = await sha256Hex(hostToken);
-  const result = await stub.init({ code, hostTokenHash, libraryId: "it-classics" });
+  const result = await stub.init({
+    code,
+    hostTokenHash,
+    libraryIds: opts?.libraryIds ?? ["it-classics"],
+    settings: opts?.settings,
+  });
   expect(result).toBe("OK");
   return stub;
 }
 
 function newCode(): string {
-  return `T${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
+  return generateGameCode();
 }
 
 function isState(m: Msg, phase: string): boolean {
@@ -80,7 +90,7 @@ describe("GameServer: full round over simulated sockets", () => {
   it("rejects a second init() for the same code", async () => {
     const code = newCode();
     const stub = await initGame(code, "secret");
-    const again = await stub.init({ code, hostTokenHash: "x", libraryId: "it-classics" });
+    const again = await stub.init({ code, hostTokenHash: "x", libraryIds: ["it-classics"] });
     expect(again).toBe("ALREADY_EXISTS");
   });
 
@@ -183,5 +193,71 @@ describe("GameServer: full round over simulated sockets", () => {
 
     const afterCancel = await p1.waitFor((m) => isState(m, "LOBBY") && m.me !== undefined);
     expect((afterCancel.me as { score: number }).score).toBe(0);
+  });
+
+  it("locks an answer after submit: a replay is a no-op, a real edit and a pass after are rejected", async () => {
+    const code = newCode();
+    await initGame(code, "secret");
+    const host = await connect(code, "role=host&token=secret");
+    const p1 = await connect(code, "role=player&_pk=p1");
+    p1.send({ type: "join", nickname: "Alice" });
+    await host.waitFor((m) => m.type === "state" && (m as { playerCount?: number }).playerCount === 1);
+
+    host.send({ type: "host.startRound" });
+    const answerState = await p1.waitFor((m) => isState(m, "ANSWER"));
+    const roundId = (answerState.round as { id: string }).id;
+
+    p1.send({ type: "answer", roundId, text: "First answer" });
+    await p1.waitFor((m) => isState(m, "ANSWER") && (m.me as { answered?: boolean })?.answered === true);
+
+    // A replayed submit of the identical text (e.g. PartySocket resending on reconnect) is harmless.
+    p1.send({ type: "answer", roundId, text: "First answer", msgId: "replay" });
+    const ack = await p1.waitFor((m) => m.type === "ack" && m.msgId === "replay");
+    expect(ack).toBeTruthy();
+
+    // A distinct second submit is a real edit attempt: rejected, answer stays locked.
+    p1.send({ type: "answer", roundId, text: "Changed my mind", msgId: "edit" });
+    const editErr = await p1.waitFor((m) => m.type === "error" && m.msgId === "edit");
+    expect(editErr.code).toBe("already_answered");
+
+    // Passing after an answer is submitted is also rejected.
+    p1.send({ type: "answer.pass", roundId, msgId: "pass-after-answer" });
+    const passErr = await p1.waitFor((m) => m.type === "error" && m.msgId === "pass-after-answer");
+    expect(passErr.code).toBe("already_answered");
+
+    const finalState = await p1.waitFor(
+      (m) => isState(m, "ANSWER") && (m.me as { myAnswer?: string })?.myAnswer === "First answer",
+    );
+    expect((finalState.me as { passed?: boolean }).passed).toBe(false);
+  });
+
+  it("pools remainingPrompts across every selected library", async () => {
+    const code = newCode();
+    await initGame(code, "secret", { libraryIds: ["it-classics", "sprint-life"] });
+    const host = await connect(code, "role=host&token=secret");
+
+    const state = await host.waitFor((m) => isState(m, "LOBBY") && m.host !== undefined);
+    const hostInfo = state.host as { libraryIds: string[]; remainingPrompts: number };
+    expect(hostInfo.libraryIds).toEqual(["it-classics", "sprint-life"]);
+    // Nothing used yet, so this is just the sum of both libraries' prompt counts (60 + 40):
+    // proof the two libraries' pools were actually merged, not just the first one picked.
+    expect(hostInfo.remainingPrompts).toBe(100);
+  });
+
+  it("refuses to start a round once settings.numRounds is reached", async () => {
+    const code = newCode();
+    await initGame(code, "secret", { settings: { numRounds: 1 } });
+    const host = await connect(code, "role=host&token=secret");
+
+    host.send({ type: "host.startRound" });
+    const answerState = await host.waitFor((m) => isState(m, "ANSWER"));
+    expect((answerState.round as { number: number }).number).toBe(1);
+
+    host.send({ type: "host.cancelRound" });
+    await host.waitFor((m) => isState(m, "LOBBY"));
+
+    host.send({ type: "host.startRound" });
+    const err = await host.waitFor((m) => m.type === "error");
+    expect(err.code).toBe("no_rounds_left");
   });
 });
