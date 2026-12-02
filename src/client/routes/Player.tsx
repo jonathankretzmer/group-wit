@@ -123,9 +123,14 @@ export function Player() {
         (me?.lastRound ? <ResultsPane summary={me.lastRound} /> : <p>No points this round.</p>)}
 
       {phase === "ENDED" && (
-        <p>
-          Game over — final rank #{me?.rank}, {me?.score} points.
-        </p>
+        <>
+          <p>
+            Game over — final rank #{me?.rank}, {me?.score} points.
+          </p>
+          <p>
+            <a href="/">Back to home</a>
+          </p>
+        </>
       )}
     </div>
   );

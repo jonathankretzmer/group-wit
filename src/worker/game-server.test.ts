@@ -231,27 +231,17 @@ describe("GameServer: full round over simulated sockets", () => {
     expect((finalState.me as { passed?: boolean }).passed).toBe(false);
   });
 
-  it("draws prompts from every selected library", async () => {
+  it("pools remainingPrompts across every selected library", async () => {
     const code = newCode();
     await initGame(code, "secret", { libraryIds: ["it-classics", "sprint-life"] });
     const host = await connect(code, "role=host&token=secret");
 
-    const prefixes = new Set<string>();
-    let prevId: string | undefined;
-    for (let i = 0; i < 10; i++) {
-      host.send({ type: "host.reroll" });
-      const state = await host.waitFor((m) => {
-        if (!isState(m, "LOBBY")) return false;
-        const preview = (m.host as { promptPreview?: { id: string } } | undefined)?.promptPreview;
-        return !!preview && preview.id !== prevId;
-      });
-      const previewId = (state.host as { promptPreview: { id: string } }).promptPreview.id;
-      prevId = previewId;
-      prefixes.add(previewId.split("-")[0]);
-    }
-    // it-classics ids are "itc-...", sprint-life ids are "spl-..."; with 10 re-rolls across a
-    // combined pool of 100 prompts, seeing both prefixes is overwhelmingly likely and confirms pooling.
-    expect(prefixes.size).toBeGreaterThan(1);
+    const state = await host.waitFor((m) => isState(m, "LOBBY") && m.host !== undefined);
+    const hostInfo = state.host as { libraryIds: string[]; remainingPrompts: number };
+    expect(hostInfo.libraryIds).toEqual(["it-classics", "sprint-life"]);
+    // Nothing used yet, so this is just the sum of both libraries' prompt counts (60 + 40):
+    // proof the two libraries' pools were actually merged, not just the first one picked.
+    expect(hostInfo.remainingPrompts).toBe(100);
   });
 
   it("refuses to start a round once settings.numRounds is reached", async () => {

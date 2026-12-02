@@ -70,6 +70,9 @@ export function Display() {
         <>
           <h2>Final results</h2>
           <Leaderboard rows={state.leaderboard} />
+          <p>
+            <a href="/">Back to home</a>
+          </p>
         </>
       )}
     </div>

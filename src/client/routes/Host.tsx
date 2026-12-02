@@ -1,9 +1,10 @@
-import { useParams } from "react-router";
+import { useNavigate, useParams } from "react-router";
 import { useGame } from "../useGame";
 import { getHostToken } from "../idStore";
 import { Countdown } from "../components/Countdown";
 
 export function Host() {
+  const navigate = useNavigate();
   const { code = "" } = useParams();
   const token = getHostToken(code);
   const { state, progress, error, terminalCode, send, serverNow } = useGame(code, "host", {
@@ -87,7 +88,11 @@ export function Host() {
             <button onClick={() => send({ type: "host.cancelRound" })}>Cancel round</button>
           </>
         )}
-        {phase !== "ENDED" && <button onClick={() => send({ type: "host.endGame" })}>End game</button>}
+        {phase === "ENDED" ? (
+          <button onClick={() => navigate("/")}>Host a new game</button>
+        ) : (
+          <button onClick={() => send({ type: "host.endGame" })}>End game</button>
+        )}
       </div>
     </div>
   );
