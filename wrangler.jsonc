@@ -2,7 +2,7 @@
   "$schema": "node_modules/wrangler/config-schema.json",
   "name": "group-wit",
   "main": "src/worker/index.ts",
-  "compatibility_date": "2026-11-30",
+  "compatibility_date": "2026-11-24",
   "compatibility_flags": ["nodejs_compat"],
   "durable_objects": {
     "bindings": [
@@ -12,6 +12,10 @@
   "migrations": [
     { "tag": "v1", "new_sqlite_classes": ["GameServer"] }
   ],
+  "assets": {
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application"
+  },
   // No root-level `routes`: plain `wrangler deploy` goes to the free
   // `*.workers.dev` subdomain, so a fork/self-host doesn't accidentally
   // target this project's own domain below. `migrations` is global and

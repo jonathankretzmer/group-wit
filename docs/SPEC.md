@@ -56,6 +56,9 @@ A round's timed phases take **about 70 seconds** with default timings (30 s / 30
 | D16 | Tie-breaks (qualifying ranking and finale) are speed-based: the earlier `submitted_at` wins, ahead of comparison-count/co-winner fallbacks | Rewards decisive answers and gives a fair, explainable tiebreak for large groups where exact score ties are common |
 | D17 | Default phase timings shortened to ANSWER 30 s / VOTE 30 s / FINALE 10 s | Keeps rounds snappy between demos; players decide faster than the original defaults assumed |
 | D18 | Players may explicitly **pass** on a round (`answer.pass`) instead of only timing out | Faster early-advance in large groups; reversible by submitting an answer before the deadline |
+| D19 | An answer is locked the instant it's accepted — no edits, no switching to pass. A replayed PartySocket resend of the identical text is a harmless no-op (D10); a distinct second submit is rejected (`already_answered`) | Prevents last-second answer-sniping once a player has committed; still safe under message replay |
+| D20 | A game can draw prompts from more than one library at once, picked at random from the union of their pools | Prompt IDs are already library-prefixed and unique (§10), so pooling libraries needs no new collision handling |
+| D21 | Host configures a target round count (`settings.numRounds`, default 15); `host.startRound` is refused past that count (`no_rounds_left`) rather than the game auto-ending | Keeps the existing host-driven model (RESULTS → ENDED is always an explicit `host.endGame`) while still giving a hard stop on rounds |
 
 ---
 
@@ -63,10 +66,10 @@ A round's timed phases take **about 70 seconds** with default timings (30 s / 30
 
 | Role | Route | Auth | Purpose |
 |---|---|---|---|
-| **Host** | `/host/:code` | host token | Controls: library, prompt preview and re-roll, start round, advance or extend, kick, end game. Includes a "display mode" toggle that hides the controls. |
+| **Host** | `/host/:code` | host token | Controls: one or more libraries, target round count, prompt preview and re-roll, start round, advance or extend, kick, end game. Includes a "display mode" toggle that hides the controls. |
 | **Display** | `/display/:code` | none | Shared-screen view: join code and QR code, timers, progress, finale, results, leaderboard. Meant to be opened in a second window and screen-shared. |
 | **Player** | `/play/:code` | player ID (localStorage) | Join with nickname, answer, vote on pairs, finale vote, see own score and rank. Mobile-first, works on desktop. |
-| **Home** | `/` | none | "Join a game" (code + nickname) and "Host a game" (choose library and settings). |
+| **Home** | `/` | none | "Join a game" (code + nickname) and "Host a game" (choose libraries, round count and settings). |
 
 ---
 
@@ -105,7 +108,7 @@ Any active phase (ANSWER, VOTE, FINALE) can be cancelled with `host.cancelRound`
 
 ### 4.3 Early advance
 
-- **ANSWER → next:** when every *connected* player who was connected when the round started (or who joined during it) has either submitted an answer or passed, and at least 2 answers exist (passes don't count toward that minimum). Answers (and passes) can still be changed until the deadline, so early advance waits a **3 s grace period** after the last first resolution.
+- **ANSWER → next:** when every *connected* player who was connected when the round started (or who joined during it) has either submitted an answer or passed, and at least 2 answers exist (passes don't count toward that minimum). An answer locks immediately on submit (§5.1), but a pass is still reversible by submitting an answer before the deadline, so early advance waits a **3 s grace period** after the last first resolution.
 - **VOTE → FINALE:** when every connected eligible voter has reached their pair cap or run out of pairs.
 - **FINALE → RESULTS:** when every connected eligible voter has voted.
 - Host can always `host.advance` (skip the rest of the phase) or `host.extend` (+15 s, up to 3 times per phase).
@@ -121,10 +124,10 @@ Any active phase (ANSWER, VOTE, FINALE) can be cancelled with `host.cancelRound`
 ## 5. Round rules
 
 ### 5.1 Answers
-- One answer per player per round. Re-submitting before the deadline overwrites it (upsert on `(roundId, playerId)`).
+- One answer per player per round, **locked the instant it's accepted** — the player can't edit or resubmit it, and can't switch to a pass afterwards. A second, distinct `answer` (or a `answer.pass`) once one is stored is rejected with `already_answered`. A replayed PartySocket resend of the *identical* text (D10) is a harmless no-op, not an edit.
 - Trimmed; 1–80 characters after trimming; whitespace runs collapsed; no HTML (always rendered as text).
 - Exact duplicate answers (case-insensitive after trimming) are allowed and scored separately.
-- A player may **pass** instead of answering (`answer.pass`). A pass earns no qualifying points but counts as that player's round resolution for early-advance (§4.3). Passing and answering are mutually exclusive per round; whichever the player does last, before the deadline, is what counts.
+- A player may **pass** instead of answering (`answer.pass`) at any point before they've submitted an answer. A pass earns no qualifying points but counts as that player's round resolution for early-advance (§4.3). Passing is reversible by submitting an answer before the deadline (which then locks); once an answer exists, passing is no longer available.
 
 ### 5.2 Pairwise voting (qualifying)
 
@@ -213,10 +216,10 @@ Cloudflare Worker (src/worker/index.ts)
 
 ### 7.1 Worker
 - `routePartykitRequest(request, env, { onBeforeConnect })`. `onBeforeConnect` rejects codes that don't match `^[BCDFGHJKLMNPQRSTVWXZ]{4}$` with a 404 before waking any object.
-- **Game creation** (`POST /api/games`, body `{ libraryId, settings? }`):
+- **Game creation** (`POST /api/games`, body `{ libraryIds, settings? }` — `libraryIds` is one or more library IDs; their prompt pools are combined):
   1. Generate a code from the 20 consonants above (4 chars = 160,000 codes; no vowels means no accidental words).
   2. Generate `hostToken` (32 random bytes, base64url).
-  3. Call the DO's `init({ code, hostTokenHash, libraryId, settings })` via RPC through the stub named by the code. `init()` first checks `ctx.storage.sql` for an existing `meta.code` row; if one is already there, it returns `ALREADY_EXISTS` without touching that game's state. On `ALREADY_EXISTS`, the worker retries with a newly generated code (max 5 attempts) and only returns a code to the client once `init()` actually succeeds.
+  3. Call the DO's `init({ code, hostTokenHash, libraryIds, settings })` via RPC through the stub named by the code. `init()` first checks `ctx.storage.sql` for an existing `meta.code` row; if one is already there, it returns `ALREADY_EXISTS` without touching that game's state. On `ALREADY_EXISTS`, the worker retries with a newly generated code (max 5 attempts) and only returns a code to the client once `init()` actually succeeds.
   4. Return `{ code, hostToken }`. The client stores `hostToken` in `localStorage` under `gw:host:<code>`.
 - Rate-limit `POST /api/games` per IP (Workers Rate Limiting binding, e.g. 10/min). Check the current wrangler syntax when implementing.
 
@@ -261,7 +264,7 @@ CREATE TABLE IF NOT EXISTS meta (
   key   TEXT PRIMARY KEY,
   value TEXT NOT NULL            -- JSON-encoded
 );
--- keys: code, hostTokenHash, libraryId, settings, createdAt, lastActivityAt,
+-- keys: code, hostTokenHash, libraryIds, settings, createdAt, lastActivityAt,
 --       phase, currentRoundId, phaseEndsAt, extensionsUsed, alarmPurpose, schemaVersion
 
 CREATE TABLE IF NOT EXISTS players (
@@ -362,7 +365,7 @@ type PairVote    = { type: "pair.vote"; pairId: string; choice: "l" | "r" | "ski
 type FinaleVote  = { type: "finale.vote"; roundId: string; choice: "a" | "b"; msgId?: string };
 
 // host
-type SetLibrary  = { type: "host.setLibrary"; libraryId: string };       // LOBBY/RESULTS only
+type SetLibraries = { type: "host.setLibraries"; libraryIds: string[] };  // LOBBY/RESULTS only
 type Reroll      = { type: "host.reroll" };                               // new prompt preview
 type StartRound  = { type: "host.startRound"; promptId?: string };       // defaults to current preview
 type Advance     = { type: "host.advance" };
@@ -391,9 +394,10 @@ type State = {
     results?: RoundResults;         // RESULTS
   };
   playerCount: number;              // connected players
+  totalRounds: number;              // settings.numRounds, every role
   leaderboard?: LeaderRow[];        // top 10 for display/host; players get own row + top 3
   // role-specific
-  host?: { libraryId: string; promptPreview?: { id: string; text: string }; settings: Settings; remainingPrompts: number };
+  host?: { libraryIds: string[]; promptPreview?: { id: string; text: string }; settings: Settings; remainingPrompts: number };
   me?: {
     nickname?: string; score: number; rank?: number;
     answered?: boolean; myAnswer?: string; passed?: boolean;   // ANSWER
@@ -412,7 +416,7 @@ type ErrorMsg  = { type: "error"; code: ErrorCode; message: string; msgId?: stri
 type AnswerPublic = { id: string; text: string };   // never includes author before RESULTS
 ```
 
-**Error codes:** `bad_message`, `wrong_phase`, `not_joined`, `nickname_taken`, `nickname_invalid`, `answer_invalid`, `not_eligible` (e.g. finalist voting in the finale), `unknown_pair`, `already_voted`, `forbidden`, `unknown_library`, `no_prompts_left`, `game_full`.
+**Error codes:** `bad_message`, `wrong_phase`, `not_joined`, `nickname_taken`, `nickname_invalid`, `answer_invalid`, `already_answered` (editing or passing after an answer is locked, §5.1), `not_eligible` (e.g. finalist voting in the finale), `unknown_pair`, `already_voted`, `forbidden`, `unknown_library`, `no_prompts_left`, `no_rounds_left` (D21), `game_full`.
 
 **Close codes:** `4001` unauthorised host · `4003` kicked · `4004` game not found · `4009` replaced by newer connection · `4010` game expired.
 
@@ -442,10 +446,11 @@ Authors are **never** sent to anyone (including the host) before RESULTS. The di
 
 - Prompt IDs are stable and unique within the library (`<prefix>-NNN`). Never reuse a retired ID.
 - `text` is 10–140 characters, phrased so an answer completes it. No trailing blank (`___`) is needed.
-- Selection: random from `library.prompts − used_prompts`. `host.reroll` draws another one (the re-rolled prompt is not marked used). Starting a round marks the prompt as used. When the pool is empty → `no_prompts_left` and the host is offered "Reset used prompts".
-- Changing library in LOBBY doesn't clear `used_prompts` (IDs are library-prefixed).
+- A host selects **one or more** libraries (`libraryIds`); the draw pool is the union of their `prompts`. Prompt IDs are library-prefixed, so pooling several libraries can't collide.
+- Selection: random from `pool − used_prompts`. `host.reroll` draws another one (the re-rolled prompt is not marked used). Starting a round marks the prompt as used. When the pool is empty → `no_prompts_left` and the host is offered "Reset used prompts".
+- Changing the selected libraries in LOBBY doesn't clear `used_prompts` (IDs are library-prefixed).
 
-Shipped libraries: `it-classics` (60 prompts), `sprint-life` (40 prompts).
+Shipped libraries: `it-classics` (60 prompts), `sprint-life` (40 prompts), `hogwarts-helpdesk` (50 prompts — Harry Potter × IT support).
 
 ---
 
@@ -460,6 +465,7 @@ type Settings = {
   maxAnswerChars: number;  // 80   (20–140)
   maxPlayers: number;      // 200  (hard cap 500)
   expiryHours: number;     // 24
+  numRounds: number;       // 15   (1–50)
 };
 ```
 
@@ -470,8 +476,8 @@ type Settings = {
 - React + Vite + TypeScript; React Router for the four routes in §3.
 - One `useGame(code, role)` hook wraps `usePartySocket`, keeps the latest `state`, open `pair.offer`, clock offset, connection status.
 - **Display:** large type, readable when screen-shared at 720p. Join code always visible in the corner. QR code (`qrcode` npm) to `https://<host>/play/<CODE>`. Respects `prefers-reduced-motion`.
-- **Player:** mobile-first. Submit button shows the saved state ("Saved — you can still edit"). A small "Pass" link lets a player opt out of answering (reversible by typing an answer before the deadline). Pair voting is two big tap targets plus a small "Skip". Shows "Reconnecting…" when the socket isn't open.
-- **Host:** console with library picker, prompt preview + re-roll, start, advance, extend, cancel, settings, player list with kick, end game. "Open display window" button. Keep the host token out of URLs.
+- **Player:** mobile-first. Once submitted, an answer is shown locked ("✓ Submitted") with no way to edit or resubmit it (§5.1). A small "Pass" link lets a player opt out of answering instead (reversible by typing an answer before the deadline, which then locks it). Pair voting is two big tap targets plus a small "Skip". Shows "Reconnecting…" when the socket isn't open.
+- **Host:** console with a multi-select library picker, target round count, prompt preview + re-roll, start, advance, extend, cancel, settings, player list with kick, end game. "Open display window" button. Keep the host token out of URLs.
 - Accessibility: all actions keyboard-operable; WCAG AA contrast; timers announced with `aria-live="polite"` at 10 s and 0 s only.
 
 ---
@@ -531,6 +537,27 @@ type Settings = {
 | M3 | Host console | Library selection, re-roll, advance, extend, cancel, kick, end game |
 | M4 | Hardening | Load test at 150 bots passes; rate limits; expiry; reconnect UX |
 | M5 | OSS release | README, deploy button, screenshots, CI (lint, typecheck, test, prompt schema validation) |
+
+**M1 result (2026-12-02):** `GameServer` implements the full state machine (§4), SQLite schema and queries (`src/worker/db.ts`, §8), pairing (`src/shared/pairing.ts`) and scoring (`src/shared/scoring.ts`) wired end to end, `init()` with the already-exists check, `onStart()` rebuild (meta, pairing exposure, cached RESULTS data), and the host controls from §9.1. Prompt libraries load via `src/shared/libraries.ts`.
+
+Green: 34 unit tests (pairing/scoring/gamecode) + 4 DO-integration tests (`@cloudflare/vitest-plugin`, real WebSockets via `SELF`/`exports.default.fetch`) — a full round end to end with exact scores asserted, plus `host.cancelRound`. Typecheck and `vite build` clean.
+
+**M2 result (2026-12-02):** React + Vite client wired up per §12 — `App.tsx` routes `/`, `/host/:code`, `/display/:code`, `/play/:code`; one `useGame(code, role)` hook (`src/client/useGame.ts`) wraps `usePartySocket`, tracking `state`, `pairOffer`, `progress`, clock offset (`serverNow`), connection status and terminal close codes. `idStore.ts` persists the player's browser ID and the host token in `localStorage`, keyed per game code. The Worker (`src/worker/index.ts`) grew the `/api/libraries` and `/api/games` HTTP endpoints that M1 deferred, serving `env.ASSETS` for everything else — needed for the Home screen's "host a game" flow.
+
+- **Player** (`routes/Player.tsx`): join form, then per-phase panels for ANSWER (submit/pass, 80-char counter), VOTE (two tap targets + skip), FINALE, RESULTS (points breakdown, win rate, new rank) and ENDED; shows a terminal message for closes the socket won't retry (4001/4003/4004/4010).
+- **Display** (`routes/Display.tsx`): join code, QR code (`components/QrCode.tsx`, `qrcode` npm), per-phase progress counts, leaderboard, final results.
+- **Host** (`routes/Host.tsx`): enough of a console to drive a game end to end for this milestone — re-roll, start, advance, extend, cancel round, end game, prompt preview, progress counts. The fuller console (player list, kick, settings, library re-pick) is M3 scope.
+- `components/Countdown.tsx` renders the phase deadline against `serverNow`.
+
+Typecheck, `vitest run` (34 tests), `vitest run -c vitest.workers.config.ts` (4 DO-integration tests) and `vite build` (both the Worker and client bundles) are all clean. Not yet done: an actual 3-browser manual run — Claude's browser-automation tool could not reach `localhost:5173` in this sandbox (plain `curl` got a 200; the extension's `navigate` call did not), so the done-criterion "playable end to end locally with 3 browsers" needs a human pass (`pnpm run dev`, then open `/`, `/host/:code`, `/play/:code` and `/display/:code` in separate tabs).
+
+Deferred out of M1, tracked for later milestones:
+- Progress-broadcast 250 ms coalescing (§7.2) — sent uncoalesced for now; M4.
+- Hibernation round-trip and alarm-double-fire-idempotency integration tests (§16) — not yet written.
+- `/api/games` and `/api/libraries` Worker HTTP endpoints (§7.1) — the DO itself is fully covered via direct RPC/WS; the HTTP layer in front of it is still the M0 stub.
+- Per-connection rate limiting (§13) — M4.
+- A rare edge case: if a player joins in the last 3 s grace window of ANSWER, the early-advance deadline doesn't un-shorten.
+- `host.resetUsedPrompts` (§10, "the host is offered 'Reset used prompts'") has no corresponding protocol message yet — a pre-existing gap between §10's prose and §9.1's message list, not newly introduced.
 
 ---
 

@@ -26,7 +26,7 @@ import {
   scoreRound,
   type RoundAnswerInput,
 } from "../shared/scoring";
-import { getLibrary, pickRandomPrompt } from "../shared/libraries";
+import { getLibraries, mergedPrompts, pickRandomPrompt } from "../shared/libraries";
 
 const GRACE_MS = 3000;
 const EXTEND_MS = 15000;
@@ -60,7 +60,7 @@ export class GameServer extends Server<Env> {
 
   private initialized = false;
   private hostTokenHash = "";
-  private libraryId = "";
+  private libraryIds: string[] = [];
   private settings: Settings = DEFAULT_SETTINGS;
   private phase: Phase = "LOBBY";
   private currentRoundId: string | null = null;
@@ -88,7 +88,7 @@ export class GameServer extends Server<Env> {
 
     this.initialized = true;
     this.hostTokenHash = db.getMetaJSON<string>(sql, "hostTokenHash") ?? "";
-    this.libraryId = db.getMetaJSON<string>(sql, "libraryId") ?? "";
+    this.libraryIds = db.getMetaJSON<string[]>(sql, "libraryIds") ?? [];
     this.settings = db.getMetaJSON<Settings>(sql, "settings") ?? DEFAULT_SETTINGS;
     this.phase = db.getMetaJSON<Phase>(sql, "phase") ?? "LOBBY";
     this.currentRoundId = db.getMetaJSON<string | null>(sql, "currentRoundId") ?? null;
@@ -120,7 +120,7 @@ export class GameServer extends Server<Env> {
   async init(props: {
     code: string;
     hostTokenHash: string;
-    libraryId: string;
+    libraryIds: string[];
     settings?: Partial<Settings>;
   }): Promise<"OK" | "ALREADY_EXISTS"> {
     await this.__unsafe_ensureInitialized();
@@ -131,7 +131,7 @@ export class GameServer extends Server<Env> {
     const settings = SettingsSchema.parse(props.settings ?? {});
     db.setMeta(sql, "code", props.code);
     db.setMeta(sql, "hostTokenHash", props.hostTokenHash);
-    db.setMeta(sql, "libraryId", props.libraryId);
+    db.setMeta(sql, "libraryIds", props.libraryIds);
     db.setMeta(sql, "settings", settings);
     db.setMeta(sql, "phase", "LOBBY");
     db.setMeta(sql, "currentRoundId", null);
@@ -145,7 +145,7 @@ export class GameServer extends Server<Env> {
 
     this.initialized = true;
     this.hostTokenHash = props.hostTokenHash;
-    this.libraryId = props.libraryId;
+    this.libraryIds = props.libraryIds;
     this.settings = settings;
     this.phase = "LOBBY";
     this.currentRoundId = null;
@@ -191,8 +191,9 @@ export class GameServer extends Server<Env> {
       connection.setState({ role: "display" });
     } else {
       const playerId = connection.id;
-      const existing = this.getConnection<ConnState>(playerId);
-      if (existing && existing !== connection) existing.close(CloseCode.REPLACED, "replaced");
+      for (const other of this.getConnections<ConnState>()) {
+        if (other.id === playerId && other !== connection) other.close(CloseCode.REPLACED, "replaced");
+      }
       connection.setState({ role: "player", playerId });
     }
 
@@ -279,8 +280,8 @@ export class GameServer extends Server<Env> {
         return this.handlePairVote(connection, state, msg);
       case "finale.vote":
         return this.handleFinaleVote(state, msg);
-      case "host.setLibrary":
-        return this.handleSetLibrary(state, msg);
+      case "host.setLibraries":
+        return this.handleSetLibraries(state, msg);
       case "host.reroll":
         return this.handleReroll(state);
       case "host.startRound":
@@ -335,6 +336,14 @@ export class GameServer extends Server<Env> {
       throw new GameError("answer_invalid", `Answer must be 1-${this.settings.maxAnswerChars} characters`);
     }
     const sql = this.sqlFn;
+    const existing = db.getAnswerByPlayer(sql, msg.roundId, state.playerId);
+    if (existing) {
+      // A replayed PartySocket message for the same submit is a harmless no-op (D10);
+      // a distinct second submit is a real edit attempt and is locked out.
+      if (existing.text !== text) throw new GameError("already_answered", "Your answer is already submitted");
+      this.sendStateTo(connection);
+      return;
+    }
     db.upsertAnswer(sql, {
       id: crypto.randomUUID(),
       roundId: msg.roundId,
@@ -354,8 +363,10 @@ export class GameServer extends Server<Env> {
     if (this.phase !== "ANSWER") throw new GameError("wrong_phase", "Not in the answer phase");
     if (msg.roundId !== this.currentRoundId) throw new GameError("wrong_phase", "Stale round");
     const sql = this.sqlFn;
+    if (db.getAnswerByPlayer(sql, msg.roundId, state.playerId)) {
+      throw new GameError("already_answered", "Your answer is already submitted");
+    }
     db.setPass(sql, msg.roundId, state.playerId, Date.now());
-    db.deleteAnswerByPlayer(sql, msg.roundId, state.playerId);
     this.touchActivity();
     this.maybeEarlyAdvance();
     this.broadcastProgress();
@@ -413,12 +424,13 @@ export class GameServer extends Server<Env> {
     }
   }
 
-  private handleSetLibrary(state: ConnState, msg: { libraryId: string }) {
+  private handleSetLibraries(state: ConnState, msg: { libraryIds: string[] }) {
     this.requireHost(state);
     this.requireBetweenRounds();
-    if (!getLibrary(msg.libraryId)) throw new GameError("unknown_library", "Unknown library");
-    this.libraryId = msg.libraryId;
-    db.setMeta(this.sqlFn, "libraryId", this.libraryId);
+    const libraries = getLibraries(msg.libraryIds);
+    if (libraries.length !== msg.libraryIds.length) throw new GameError("unknown_library", "Unknown library");
+    this.libraryIds = msg.libraryIds;
+    db.setMeta(this.sqlFn, "libraryIds", this.libraryIds);
     this.promptPreview = null;
     db.setMeta(this.sqlFn, "promptPreview", null);
     this.touchActivity();
@@ -428,13 +440,13 @@ export class GameServer extends Server<Env> {
   private handleReroll(state: ConnState) {
     this.requireHost(state);
     this.requireBetweenRounds();
-    const library = getLibrary(this.libraryId);
-    if (!library) throw new GameError("unknown_library", "Unknown library");
+    const prompts = mergedPrompts(getLibraries(this.libraryIds));
+    if (prompts.length === 0) throw new GameError("unknown_library", "Unknown library");
     const sql = this.sqlFn;
     const used = new Set(db.listUsedPromptIds(sql));
     if (this.promptPreview) used.add(this.promptPreview.id);
-    const prompt = pickRandomPrompt(library, used);
-    if (!prompt) throw new GameError("no_prompts_left", "No prompts left in this library");
+    const prompt = pickRandomPrompt(prompts, used);
+    if (!prompt) throw new GameError("no_prompts_left", "No prompts left in the selected libraries");
     this.promptPreview = { id: prompt.id, text: prompt.text };
     db.setMeta(sql, "promptPreview", this.promptPreview);
     this.touchActivity();
@@ -444,14 +456,17 @@ export class GameServer extends Server<Env> {
   private handleStartRound(state: ConnState, msg: { promptId?: string }) {
     this.requireHost(state);
     this.requireBetweenRounds();
-    const library = getLibrary(this.libraryId);
-    if (!library) throw new GameError("unknown_library", "Unknown library");
     const sql = this.sqlFn;
+    if (db.countRounds(sql) >= this.settings.numRounds) {
+      throw new GameError("no_rounds_left", `This game is configured for ${this.settings.numRounds} rounds`);
+    }
+    const prompts = mergedPrompts(getLibraries(this.libraryIds));
+    if (prompts.length === 0) throw new GameError("unknown_library", "Unknown library");
     const used = new Set(db.listUsedPromptIds(sql));
 
-    let prompt = msg.promptId ? library.prompts.find((p) => p.id === msg.promptId) : this.promptPreview;
-    if (!prompt || used.has(prompt.id)) prompt = pickRandomPrompt(library, used);
-    if (!prompt) throw new GameError("no_prompts_left", "No prompts left in this library");
+    let prompt = msg.promptId ? prompts.find((p) => p.id === msg.promptId) : this.promptPreview;
+    if (!prompt || used.has(prompt.id)) prompt = pickRandomPrompt(prompts, used);
+    if (!prompt) throw new GameError("no_prompts_left", "No prompts left in the selected libraries");
 
     const roundId = crypto.randomUUID();
     db.insertRound(sql, {
@@ -877,11 +892,11 @@ export class GameServer extends Server<Env> {
   }
 
   private buildHost(sql: db.SqlFn): State["host"] {
-    const library = getLibrary(this.libraryId);
+    const prompts = mergedPrompts(getLibraries(this.libraryIds));
     const used = new Set(db.listUsedPromptIds(sql));
-    const remaining = library ? library.prompts.filter((p) => !used.has(p.id)).length : 0;
+    const remaining = prompts.filter((p) => !used.has(p.id)).length;
     return {
-      libraryId: this.libraryId,
+      libraryIds: this.libraryIds,
       promptPreview: this.promptPreview ?? undefined,
       settings: this.settings,
       remainingPrompts: remaining,
@@ -924,6 +939,7 @@ export class GameServer extends Server<Env> {
       phase: this.phase,
       phaseEndsAt: this.phaseEndsAt ?? undefined,
       playerCount: this.countConnectedPlayers(),
+      totalRounds: this.settings.numRounds,
     };
 
     if (this.currentRoundId) {

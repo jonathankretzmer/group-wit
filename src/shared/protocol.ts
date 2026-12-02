@@ -13,6 +13,7 @@ export const SettingsSchema = z.object({
   maxAnswerChars: z.number().int().min(20).max(140).default(80),
   maxPlayers: z.number().int().min(1).max(500).default(200),
   expiryHours: z.number().int().min(1).default(24),
+  numRounds: z.number().int().min(1).max(50).default(15),
 });
 export type Settings = z.infer<typeof SettingsSchema>;
 export const DEFAULT_SETTINGS: Settings = SettingsSchema.parse({});
@@ -56,9 +57,9 @@ const FinaleVoteSchema = z.object({
   msgId: z.string().optional(),
 });
 
-const SetLibrarySchema = z.object({
-  type: z.literal("host.setLibrary"),
-  libraryId: z.string(),
+const SetLibrariesSchema = z.object({
+  type: z.literal("host.setLibraries"),
+  libraryIds: z.array(z.string()).min(1),
 });
 
 const RerollSchema = z.object({ type: z.literal("host.reroll") });
@@ -92,7 +93,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   PassSchema,
   PairVoteSchema,
   FinaleVoteSchema,
-  SetLibrarySchema,
+  SetLibrariesSchema,
   RerollSchema,
   StartRoundSchema,
   AdvanceSchema,
@@ -120,6 +121,8 @@ export const ERROR_CODES = [
   "forbidden",
   "unknown_library",
   "no_prompts_left",
+  "no_rounds_left",
+  "already_answered",
   "game_full",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
@@ -187,9 +190,10 @@ export type State = {
     results?: RoundResults;
   };
   playerCount: number;
+  totalRounds: number;
   leaderboard?: LeaderRow[];
   host?: {
-    libraryId: string;
+    libraryIds: string[];
     promptPreview?: { id: string; text: string };
     settings: Settings;
     remainingPrompts: number;
