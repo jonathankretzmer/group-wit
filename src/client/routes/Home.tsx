@@ -20,11 +20,7 @@ export function Home() {
   useEffect(() => {
     fetch("/api/libraries")
       .then((r) => r.json())
-      .then((data) => {
-        const libs = data as LibraryMeta[];
-        setLibraries(libs);
-        if (libs[0]) setLibraryIds([libs[0].id]);
-      });
+      .then((data) => setLibraries(data as LibraryMeta[]));
   }, []);
 
   function toggleLibrary(id: string) {
