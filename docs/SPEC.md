@@ -13,8 +13,8 @@ Group Wit is a Quiplash-style writing-and-voting game for **large groups (50–2
 It is played in **single rounds**, typically between sprint-review demos:
 
 1. A prompt appears. **Everyone** writes an answer — or passes if they'd rather not.
-2. Every player votes on a few random **pairs** of anonymous answers on their own device.
-3. The two best answers go **head to head** on the shared screen, and everyone votes.
+2. Every player votes for their favourite in a few random **groups** of anonymous answers on their own device (2-way by default, configurable).
+3. Optionally, the best answers go **head to head** on the shared screen, and everyone votes.
 4. Authors are revealed, points are awarded, and a **running leaderboard** carries across rounds.
 
 A round's timed phases take **about 70 seconds** with default timings (30 s / 30 s / 10 s); a full round including the RESULTS pause is typically under 2 minutes.
@@ -63,6 +63,13 @@ A round's timed phases take **about 70 seconds** with default timings (30 s / 30
 | D23 | Rate limiting is an in-memory per-connection token bucket (20 burst, refilling at 5/s), not persisted | It's a soft abuse guard, not game state (D4); losing a bucket on hibernation just means a fresh allowance, which is an acceptable, self-correcting failure mode |
 | D24 | Progress broadcasts (§7.2) are coalesced with a single in-memory 250 ms debounce timer per DO, not a persisted schedule | Same reasoning as D23: at most one broadcast is lost per hibernation, and the next answer/vote re-triggers it |
 | D25 | `settings.useTimer` (default true) lets the host turn off the ANSWER/VOTE/FINALE countdown entirely; untimed phases never schedule a "phase" alarm and fall back to the same expiry-alarm path LOBBY/RESULTS already use | Some groups want to read every answer aloud before moving on; `host.advance` already existed as the manual escape hatch, so this just stops the automatic one from firing |
+| D26 | Qualifying voting is generalised from fixed pairs to groups of `settings.votingGroupSize` answers (default **2**, so an untouched game behaves exactly as before); a voter picks one favourite per group instead of judging a sequence of pairs | A voter needs far fewer decisions to give the same per-answer comparison coverage once the group size is above 2 — the whole point of the change, for large games where VOTE was the slow phase |
+| D27 | The Finale is generalised from a fixed two-way vote to a vote among the top `votingGroupSize` qualifying answers, gated by `settings.finaleDramaRound` (default **true**); turning it off skips FINALE entirely and the round goes straight from VOTE to RESULTS | Reuses the existing "no finale votes → decide on qualifying score" rule (§5.3) as the *only* winner-decision path, rather than adding a second one; RESULTS still carries the qualifying ranking so the Display can stage its own reveal client-side with no extra server round-trip |
+| D28 | `settings.extraVoting` (default **true**) caps a voter at exactly one group when turned off, instead of the usual multi-group cap `settings.groupsPerVoter` (renamed from `pairsPerVoter`) | The single biggest lever for shortening VOTE at large player counts: one decision per voter instead of several |
+| D29 | Group assignment (§5.2) still scans combinations in exposure order, generalising the original nested pair loop to `groupSize` nested levels, rather than approximating with something cheaper | `groupsPerVoter` is capped at 20 and `votingGroupSize` at 8 (§11), so the only case where many combinations must be skipped as already-seen is when C(eligible, groupSize) is itself small — which bounds the whole search cheaply no matter how large the player count gets. This keeps the exact even-coverage guarantee a full drain always had at `groupSize: 2`, which an approximate scheme (e.g. a sliding window) does not |
+| D30 | The Display (shared screen) shows the leaderboard continuously, in a fixed sidebar, in every phase — not just LOBBY/RESULTS/ENDED as before | The group should be able to glance at standings at any time, not only in the gaps between rounds; the data was already recomputed on every score change (§7.2), only the client was hiding it |
+| D31 | A player's own leaderboard view widens from top 3 + own row to top 10 + own row, matching the Display's cutoff; when shown, their own row beneath also states how many players are ahead of them | Top 3 told most players nothing about their own standing in a 50-200 player game; top 10 is more often where they actually are, and the explicit count reads better than inferring it from a bare rank number |
+| D32 | A player's nickname, and a host's last-used libraries and settings, persist in `localStorage` independently of any one game code, with an explicit "reset to defaults" control in both the join form and the host setup form | Convenience for repeat play (a recurring sprint-review slot) without retyping a nickname or reselecting settings each time; the live game's own settings in its DO remain the only authoritative copy once a game exists — this is a prefill, not a second source of truth |
 
 
 
@@ -105,11 +112,11 @@ Any active phase (ANSWER, VOTE, FINALE) can be cancelled with `host.cancelRound`
 
 | Phase | Default duration | Player sees | Display shows |
 |---|---|---|---|
-| LOBBY | — | "Waiting for next round", own score and rank | Join URL, player count, leaderboard (code + QR code are always in the corner, every phase) |
+| LOBBY | — | "Waiting for next round", own score and rank | Join URL, player count (code + QR code are always in the corner, and the leaderboard sidebar is always visible, in every phase — D30) |
 | ANSWER | 30 s | Prompt, text box (max 80 chars), submit or edit until the deadline, small "Pass" option | Prompt, countdown, "N answered, P passed of M" |
-| VOTE | 30 s | One pair at a time, "which is funnier?", next pair as soon as a vote is cast, "done" after the cap | "Voting…", countdown, total votes cast |
-| FINALE | 10 s | The two finalist answers, pick one (finalists can't vote) | Prompt, answer A vs answer B (anonymous), countdown, "N voted" |
-| RESULTS | until host acts | Own result: points this round, own answer's win rate, new rank | Winner reveal, vote split, both finalists' authors, top 5 qualifying answers with authors, leaderboard top 10 |
+| VOTE | 30 s | One group of up to `votingGroupSize` answers at a time, pick a favourite (or "can't decide"); next group as soon as a vote is cast; "done" after the cap | "Voting…", countdown, total votes cast |
+| FINALE | 10 s | The top `votingGroupSize` qualifying answers, pick one (finalists can't vote). Phase is skipped entirely when `settings.finaleDramaRound` is off | Prompt, finalists (anonymous), countdown, "N voted". Not shown when `finaleDramaRound` is off |
+| RESULTS | until host acts | Own result: points this round, own answer's win rate, new rank | Winner reveal, vote split (if a finale ran), every finalist's author, top 5 qualifying answers with authors, leaderboard top 10 |
 | ENDED | — | Final rank | Final leaderboard (podium for top 3) |
 
 ### 4.3 Early advance
@@ -135,7 +142,7 @@ Any active phase (ANSWER, VOTE, FINALE) can be cancelled with `host.cancelRound`
 - Exact duplicate answers (case-insensitive after trimming) are allowed and scored separately.
 - A player may **pass** instead of answering (`answer.pass`) at any point before they've submitted an answer. A pass earns no qualifying points but counts as that player's round resolution for early-advance (§4.3). Passing is reversible by submitting an answer before the deadline (which then locks); once an answer exists, passing is no longer available.
 
-### 5.2 Pairwise voting (qualifying)
+### 5.2 Group voting (qualifying)
 
 Let `A` be the set of answers in the round, `N = |A|`.
 
@@ -146,39 +153,50 @@ Let `A` be the set of answers in the round, `N = |A|`.
 | 2 | Skip VOTE; both answers go straight to FINALE. |
 | ≥ 3 | VOTE as below. |
 
-**Pair assignment** is done on the server, on demand, one pair at a time per voter:
+**Group assignment** is done on the server, on demand, one group at a time per voter (D26):
 
 ```
-eligible(v)  = answers not authored by voter v
-seen(v)      = set of unordered pairs already shown to v
-cap(v)       = min(settings.pairsPerVoter, C(|eligible(v)|, 2))
+eligible(v)   = answers not authored by voter v
+seen(v)       = set of group keys (sorted answer ids) already shown to v
+groupSize(v)  = min(settings.votingGroupSize, |eligible(v)|)
+maxGroups(v)  = C(|eligible(v)|, groupSize(v))
+cap(v)        = settings.extraVoting ? min(settings.groupsPerVoter, maxGroups(v)) : min(1, maxGroups(v))
 
-nextPair(v):
+nextGroup(v):
   if count(seen(v)) >= cap(v): return DONE
   sort eligible(v) by exposure ascending, ties broken randomly
-  for x in sorted:
-    for y in sorted after x:
-      if {x,y} not in seen(v): 
-        exposure[x]++, exposure[y]++        # counted on assignment, not vote
-        randomise left/right order
-        return (x, y)
+  for combo in every groupSize(v)-combination of sorted eligible(v), in that sorted order:
+    if combo's id-set not in seen(v):
+      exposure[x]++ for every x in combo        # counted on assignment, not vote
+      return shuffle(combo)                     # display order
   return DONE
 ```
 
-- `exposure` is kept in memory and rebuilt from the `pairs` table in `onStart()`.
-- A voter has at most **one open pair** at a time. Reconnecting re-sends the open pair, not a new one.
-- A voter can **skip** a pair ("can't decide"). It counts as seen, with no win or comparison recorded.
-- On a vote: `comparisons++` for both answers and `wins++` for the chosen one.
+- `exposure` is kept in memory and rebuilt from the `vote_groups` table in `onStart()`.
+- A voter has at most **one open group** at a time. Reconnecting re-sends the open group, not a new one.
+- A voter can **skip** a group ("can't decide"). It counts as seen, with no win or comparison recorded.
+- On a vote: `comparisons++` for every answer in the group, `wins++` for the chosen one.
+- At the default `votingGroupSize: 2`, this is exactly the pairwise voting of earlier versions, and `extraVoting: true` with `groupsPerVoter` reproduces the old `pairsPerVoter` cap — an untouched game behaves exactly as before (D26, D28), including the exact even-coverage guarantee a full drain always had.
+- The combination scan generalises the original nested pair loop rather than approximating it (D29) — it stays cheap given the bounds on `groupsPerVoter` and `votingGroupSize` in §11.
 
 **Ranking:** `score(a) = (wins + 1) / (comparisons + 2)`.
 Tie-breaks, in order: earlier `answers.submitted_at` (the quicker answer wins), then more comparisons, then a deterministic shuffle seeded by `roundId`.
-The top 2 answers become the finalists.
+The top `min(settings.votingGroupSize, N)` answers become the finalists — 2 by default.
 
 ### 5.3 Finale
-- Two finalists, shown anonymously in random left/right order (the same order for everyone).
-- Every connected player except the two finalist authors can vote once (upsert on `(roundId, voterId)` before the deadline, so a vote can be changed).
-- Winner = more finale votes. **Tie:** higher qualifying score; if still tied, earlier `answers.submitted_at`; if still tied (an exact dead heat), **co-winners**.
-- If nobody votes in the finale, the winner is decided on qualifying score.
+
+Gated by `settings.finaleDramaRound` (default **true**, D27).
+
+**When on:**
+- The finalists are shown anonymously, in random order (the same order for everyone).
+- Every connected player except the finalists' authors can vote once for their favourite (upsert on `(roundId, voterId)` before the deadline, so a vote can be changed).
+- Winner = most finale votes. **Tie:** higher qualifying score; if still tied, earlier `answers.submitted_at`; if still tied on every criterion (an exact dead heat), **co-winners** — among however many finalists are tied, not just two.
+- If nobody votes in the finale, the winner is decided on qualifying score (the same tie-break chain, skipping the vote-count step).
+
+**When off:**
+- FINALE is skipped entirely: VOTE goes straight to RESULTS.
+- The winner is decided on qualifying score — the same fallback used above when a finale runs but nobody votes, so there is exactly one winner-decision code path regardless of the setting.
+- RESULTS still reports the qualifying ranking (top answers, §4.2), so the Display can stage its own "and the winner is…" reveal client-side without a second vote.
 
 ---
 
@@ -194,10 +212,12 @@ All constants live in `src/shared/scoring.ts` and can be overridden per game in 
 | Clean sweep (100 % of finale votes, ≥ 3 votes) | +100 | `SWEEP_BONUS` |
 | Round winner (incl. co-winner) | +50 | `WIN_BONUS` |
 | Walkover win (N = 1) | +100 total, no other awards | `WALKOVER_POINTS` |
-| Each pairwise vote cast (not skips) | +2, capped at `pairsPerVoter` votes | `VOTE_POINTS` |
+| Each group vote cast (not skips) | +2, capped at `groupsPerVoter` votes | `VOTE_POINTS` |
 
 - For N = 2 (no qualifying phase), qualifying points aren't awarded.
 - An answer with 0 comparisons gets 0 qualifying points.
+- `FINALIST_BONUS` goes to every one of the top `votingGroupSize` qualifying answers, whether or not an actual finale vote happens (§5.3) — it rewards qualifying highly, not winning a vote.
+- Finale-vote points and the clean-sweep bonus need real finale votes; both are 0 when `finaleDramaRound` is off or nobody voted, and the round winner falls back to qualifying score (§5.3).
 - `roundsWon` is tracked per player and shown on the leaderboard as a tie-breaker (points, then rounds won, then earliest join).
 - The score breakdown per player per round is stored so RESULTS can show "+137 (qualifying 62, finalist 100…)".
 
@@ -215,7 +235,7 @@ Cloudflare Worker (src/worker/index.ts)
    ├─ /api/games  POST         → create game: generate code + host token, init DO
    ├─ /api/games/:code GET     → exists? phase? (forwarded to DO onRequest)
    └─ routePartykitRequest()   → GameServer Durable Object (one per code)
-                                   ├─ SQLite: meta, players, rounds, answers, pairs, finale_votes, used_prompts
+                                   ├─ SQLite: meta, players, rounds, answers, vote_groups, finale_votes, used_prompts
                                    ├─ alarms: phase deadlines + game expiry
                                    └─ connections tagged host | display | player
 ```
@@ -291,8 +311,7 @@ CREATE TABLE IF NOT EXISTS rounds (
   status       TEXT NOT NULL,    -- active | complete | void
   started_at   INTEGER NOT NULL,
   ended_at     INTEGER,
-  finalist_a   TEXT,             -- answer id (display left)
-  finalist_b   TEXT,             -- answer id (display right)
+  finalists    TEXT,             -- JSON array of answer ids, in display order
   winner_ids   TEXT              -- JSON array of player ids
 );
 
@@ -314,22 +333,21 @@ CREATE TABLE IF NOT EXISTS answer_passes (
   PRIMARY KEY (round_id, player_id)
 );
 
-CREATE TABLE IF NOT EXISTS pairs (
+CREATE TABLE IF NOT EXISTS vote_groups (
   id        TEXT PRIMARY KEY,
   round_id  TEXT NOT NULL,
   voter_id  TEXT NOT NULL,
-  answer_l  TEXT NOT NULL,       -- as shown left
-  answer_r  TEXT NOT NULL,
-  choice    TEXT,                -- 'l' | 'r' | 'skip' | NULL (open)
+  answers   TEXT NOT NULL,       -- JSON array of answer ids, in display order
+  choice    TEXT,                -- an answer id | 'skip' | NULL (open)
   shown_at  INTEGER NOT NULL,
   voted_at  INTEGER
 );
-CREATE INDEX IF NOT EXISTS pairs_voter ON pairs (round_id, voter_id);
+CREATE INDEX IF NOT EXISTS vote_groups_voter ON vote_groups (round_id, voter_id);
 
 CREATE TABLE IF NOT EXISTS finale_votes (
   round_id  TEXT NOT NULL,
   voter_id  TEXT NOT NULL,
-  choice    TEXT NOT NULL,       -- 'a' | 'b'
+  choice    TEXT NOT NULL,       -- a finalist answer id
   voted_at  INTEGER NOT NULL,
   PRIMARY KEY (round_id, voter_id)
 );
@@ -349,7 +367,7 @@ CREATE TABLE IF NOT EXISTS used_prompts (
 
 - `players.score` is a denormalised sum of `score_events`. Write both in one `transactionSync`.
 - Scores are applied once, when leaving FINALE (or at walkover). The `score_events` primary key makes it idempotent if `onAlarm` runs twice.
-- Expected volume per round with 75 players: ~75 answers, ~600 pairs, ~75 finale votes. Trivial.
+- Expected volume per round with 75 players at the default `votingGroupSize: 2`: ~75 answers, ~600 vote groups, ~75 finale votes. Trivial. A larger `votingGroupSize` or `extraVoting: false` only shrinks this.
 
 ---
 
@@ -367,8 +385,8 @@ type Ping        = { type: "ping" };
 type Join        = { type: "join"; nickname: string; msgId?: string };
 type SubmitAnswer= { type: "answer"; roundId: string; text: string; msgId?: string };
 type Pass        = { type: "answer.pass"; roundId: string; msgId?: string };
-type PairVote    = { type: "pair.vote"; pairId: string; choice: "l" | "r" | "skip"; msgId?: string };
-type FinaleVote  = { type: "finale.vote"; roundId: string; choice: "a" | "b"; msgId?: string };
+type GroupVote   = { type: "group.vote"; groupId: string; choice: string /* answer id */ | "skip"; msgId?: string };
+type FinaleVote  = { type: "finale.vote"; roundId: string; choice: string /* a finalist answer id */; msgId?: string };
 
 // host
 type SetLibraries = { type: "host.setLibraries"; libraryIds: string[] };  // LOBBY/RESULTS only
@@ -396,25 +414,25 @@ type State = {
   round?: {
     id: string; number: number; prompt: string;
     answerCount?: number;           // host/display
-    finalists?: { a: AnswerPublic; b: AnswerPublic };  // FINALE+
+    finalists?: AnswerPublic[];     // FINALE+ and RESULTS (always ≤ votingGroupSize)
     results?: RoundResults;         // RESULTS
   };
   playerCount: number;              // connected players
   totalRounds: number;              // settings.numRounds, every role
-  leaderboard?: LeaderRow[];        // top 10 for display/host; players get own row + top 3
+  leaderboard?: LeaderRow[];        // top 10 for display/host; players get top 10 + own row if outside it (D31)
   // role-specific
   host?: { libraryIds: string[]; libraryNames: string[]; promptPreview?: { id: string; text: string }; settings: Settings; remainingPrompts: number };
   me?: {
     nickname?: string; score: number; rank?: number;
     answered?: boolean; myAnswer?: string; passed?: boolean;   // ANSWER
     canAnswer?: boolean; canVote?: boolean;
-    finaleVote?: "a" | "b";
+    finaleVote?: string;                     // a finalist answer id
     lastRound?: PlayerRoundSummary;          // RESULTS
   };
 };
 
-type PairOffer = { type: "pair.offer"; pairId: string; left: AnswerPublic; right: AnswerPublic; index: number; cap: number };
-type PairsDone = { type: "pair.done" };
+type GroupOffer = { type: "group.offer"; groupId: string; candidates: AnswerPublic[]; index: number; cap: number };
+type GroupDone  = { type: "group.done" };
 type Progress  = { type: "progress"; answered?: number; passed?: number; votesCast?: number; finaleVotes?: number; eligible?: number };
 type Ack       = { type: "ack"; msgId: string };
 type ErrorMsg  = { type: "error"; code: ErrorCode; message: string; msgId?: string };
@@ -422,7 +440,7 @@ type ErrorMsg  = { type: "error"; code: ErrorCode; message: string; msgId?: stri
 type AnswerPublic = { id: string; text: string };   // never includes author before RESULTS
 ```
 
-**Error codes:** `bad_message`, `wrong_phase`, `not_joined`, `nickname_taken`, `nickname_invalid`, `answer_invalid`, `already_answered` (editing or passing after an answer is locked, §5.1), `not_eligible` (e.g. finalist voting in the finale), `unknown_pair`, `already_voted`, `forbidden`, `unknown_library`, `no_prompts_left`, `no_rounds_left` (D21), `game_full`.
+**Error codes:** `bad_message`, `wrong_phase`, `not_joined`, `nickname_taken`, `nickname_invalid`, `answer_invalid`, `already_answered` (editing or passing after an answer is locked, §5.1), `not_eligible` (e.g. finalist voting in the finale), `unknown_group` (stale/unknown group, or a finale vote for an answer that isn't a current finalist), `already_voted`, `forbidden`, `unknown_library`, `no_prompts_left`, `no_rounds_left` (D21), `game_full`.
 
 **Close codes:** `4001` unauthorised host · `4003` kicked · `4004` game not found · `4009` replaced by newer connection · `4010` game expired.
 
@@ -464,15 +482,18 @@ Shipped libraries: `it-classics` (60 prompts), `sprint-life` (40 prompts), `hogw
 
 ```ts
 type Settings = {
-  useTimer: boolean;       // true — when false, ANSWER/VOTE/FINALE never auto-advance; the host must click Advance
-  answerSecs: number;      // 30   (20–180)
-  voteSecs: number;        // 30   (15–120)
-  finaleSecs: number;      // 10   (10–60)
-  pairsPerVoter: number;   // 8    (3–20)
-  maxAnswerChars: number;  // 80   (20–140)
-  maxPlayers: number;      // 200  (hard cap 500)
-  expiryHours: number;     // 24
-  numRounds: number;       // 15   (1–50)
+  useTimer: boolean;         // true — when false, ANSWER/VOTE/FINALE never auto-advance; the host must click Advance
+  answerSecs: number;        // 30   (20–180)
+  voteSecs: number;          // 30   (15–120)
+  finaleSecs: number;        // 10   (10–60)
+  votingGroupSize: number;   // 2    (2–8)   — "Number of Voting Options": answers per VOTE group, and finalist count
+  groupsPerVoter: number;    // 8    (1–20)  — cap when extraVoting is true (renamed from pairsPerVoter, D28)
+  extraVoting: boolean;      // true — false caps every voter at exactly one VOTE group, ignoring groupsPerVoter (D28)
+  finaleDramaRound: boolean; // true — false skips FINALE; RESULTS replays the qualifying ranking instead (D27)
+  maxAnswerChars: number;    // 80   (20–140)
+  maxPlayers: number;        // 200  (hard cap 500)
+  expiryHours: number;       // 24
+  numRounds: number;         // 15   (1–50)
 };
 ```
 
@@ -481,10 +502,10 @@ type Settings = {
 ## 12. Client apps
 
 - React + Vite + TypeScript; React Router for the four routes in §3.
-- One `useGame(code, role)` hook wraps `usePartySocket`, keeps the latest `state`, open `pair.offer`, clock offset, connection status.
-- **Display:** large type, readable when screen-shared at 720p. Join code and a small QR code (`qrcode` npm) to `https://<host>/play/<CODE>` are always visible together in the corner, in every phase, not just LOBBY — a latecomer can join mid-game without waiting for the host to return to the lobby. Respects `prefers-reduced-motion`.
-- **Player:** mobile-first. Once submitted, an answer is shown locked ("✓ Submitted") with no way to edit or resubmit it (§5.1). A small "Pass" link lets a player opt out of answering instead (reversible by typing an answer before the deadline, which then locks it). Pair voting is two big tap targets plus a small "Skip". Shows "Reconnecting…" when the socket isn't open.
-- **Host:** console with a multi-select library picker, target round count, prompt preview + re-roll, start, advance, extend, cancel, settings, player list with kick, end game. "Open display window" button. Keep the host token out of URLs.
+- One `useGame(code, role)` hook wraps `usePartySocket`, keeps the latest `state`, open `group.offer`, clock offset, connection status.
+- **Display:** desktop-only, not optimised for mobile — a single scrollable page, laid out as a left 2/3 "current round" working area (prompt, progress, finale voting, round results) and a right 1/3 floating "game stats" sidebar (player/round counts, and the leaderboard, D30), sticky so it stays visible while the main area scrolls. Join code and a small QR code (`qrcode` npm) to `https://<host>/play/<CODE>` are always visible together in the corner, in every phase, not just LOBBY — a latecomer can join mid-game without waiting for the host to return to the lobby. Respects `prefers-reduced-motion`.
+- **Player:** mobile-first. Once submitted, an answer is shown locked ("✓ Submitted") with no way to edit or resubmit it (§5.1). A small "Pass" link lets a player opt out of answering instead (reversible by typing an answer before the deadline, which then locks it). Group voting is one big tap target per candidate (2 at the default `votingGroupSize`) plus a small "Skip". The nickname field prefills from a locally stored last-used nickname (D32). In LOBBY/RESULTS, also shows the top-10 leaderboard with the player's own row beneath it (and how many players are ahead) when they're outside the top 10 (D31). Shows "Reconnecting…" when the socket isn't open.
+- **Host:** console with a multi-select library picker, target round count, prompt preview + re-roll, start, advance, extend, cancel, settings (including `votingGroupSize`, `extraVoting`, `finaleDramaRound`), player list with kick, end game. "Open display window" button. The library/settings picker prefills from, and a "reset to defaults" clears, a locally stored last-used configuration (D32) — carried into the "Host a game" form on Home too. Keep the host token out of URLs.
 - Accessibility: all actions keyboard-operable; WCAG AA contrast; timers announced with `aria-live="polite"` at 10 s and 0 s only.
 
 ---
@@ -525,7 +546,7 @@ type Settings = {
 
 | Layer | Tooling | What |
 |---|---|---|
-| Unit | Vitest | `pairing.ts` (exposure balance, never self-pair, cap, no repeats), `scoring.ts` (all edge cases in §5–6), `ranking`, code generator, validators |
+| Unit | Vitest | `pairing.ts` (exposure balance, never self-pair, cap, no repeats, at `votingGroupSize` 2 and above), `scoring.ts` (all edge cases in §5–6), `ranking`, code generator, validators |
 | DO integration | `@cloudflare/vitest-plugin` | Full round with simulated sockets; hibernation round-trip (evict → `onStart` rebuild → continue); alarm double-fire idempotency; reconnect replay of buffered votes |
 | Load | `scripts/load-test.ts` (Node + `partysocket` + `ws`) | 150 bots join one game, answer, vote with random delays, finale vote. Check: no errors, phase advances on time, p95 server round-trip < 300 ms from SA |
 | Manual | Two-person dry run on Teams | Screen-share legibility, audio off, QR scan from screen, corporate laptop on VPN |

@@ -141,11 +141,10 @@ describe("GameServer: full round over simulated sockets", () => {
     expect((voteState.round as { answerCount?: number }).answerCount).toBeUndefined();
 
     async function voteFor(client: Client, preferredText: string) {
-      const offer = await client.waitFor((m) => m.type === "pair.offer");
-      const left = offer.left as { id: string; text: string };
-      const right = offer.right as { id: string; text: string };
-      const choice = left.text === preferredText ? "l" : right.text === preferredText ? "r" : "skip";
-      client.send({ type: "pair.vote", pairId: offer.pairId, choice });
+      const offer = await client.waitFor((m) => m.type === "group.offer");
+      const candidates = offer.candidates as { id: string; text: string }[];
+      const match = candidates.find((c) => c.text === preferredText);
+      client.send({ type: "group.vote", groupId: offer.groupId, choice: match ? match.id : "skip" });
     }
 
     // P1 (Answer1) vs P2/P3: votes Answer2 over Answer3.
@@ -156,13 +155,13 @@ describe("GameServer: full round over simulated sockets", () => {
     await voteFor(p3, "Answer1");
 
     const finaleState = await host.waitFor((m) => isState(m, "FINALE"));
-    const finalists = finaleState.round as { finalists?: { a: { text: string }; b: { text: string } } };
-    const finalistTexts = [finalists.finalists!.a.text, finalists.finalists!.b.text].sort();
+    const finalists = finaleState.round as { finalists?: { id: string; text: string }[] };
+    const finalistTexts = finalists.finalists!.map((f) => f.text).sort();
     expect(finalistTexts).toEqual(["Answer1", "Answer2"]);
 
     // Only Carol (author of Answer3, not a finalist) can vote in the finale —
-    // the two finalists' own `me.canVote` must be false, so their clients
-    // never show them a vote they'd just get rejected for.
+    // the finalists' own `me.canVote` must be false, so their clients never
+    // show them a vote they'd just get rejected for.
     const p1Finale = await p1.waitFor((m) => isState(m, "FINALE"));
     const p2Finale = await p2.waitFor((m) => isState(m, "FINALE"));
     const p3Finale = await p3.waitFor((m) => isState(m, "FINALE"));
@@ -170,15 +169,15 @@ describe("GameServer: full round over simulated sockets", () => {
     expect((p2Finale.me as { canVote?: boolean }).canVote).toBe(false);
     expect((p3Finale.me as { canVote?: boolean }).canVote).toBe(true);
 
-    const aIsAnswer1 = finalists.finalists!.a.text === "Answer1";
-    p3.send({ type: "finale.vote", roundId, choice: aIsAnswer1 ? "a" : "b" });
+    const answer1Finalist = finalists.finalists!.find((f) => f.text === "Answer1")!;
+    p3.send({ type: "finale.vote", roundId, choice: answer1Finalist.id });
 
     const resultsState = await host.waitFor((m) => isState(m, "RESULTS"));
     const results = resultsState.round as {
-      results: { winnerIds: string[]; finaleVoteSplit: { a: number; b: number } };
+      results: { winnerIds: string[]; finaleVoteSplit: Record<string, number> };
     };
     expect(results.results.winnerIds).toEqual(["p1"]);
-    expect(results.results.finaleVoteSplit).toEqual(aIsAnswer1 ? { a: 1, b: 0 } : { a: 0, b: 1 });
+    expect(results.results.finaleVoteSplit).toEqual({ [answer1Finalist.id]: 1 });
 
     const leaderboard = resultsState.leaderboard as { playerId: string; score: number; roundsWon: number }[];
     expect(leaderboard.map((r) => r.playerId)).toEqual(["p1", "p2", "p3"]);

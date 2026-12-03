@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { usePartySocket } from "partysocket/react";
-import type { ClientMessage, ErrorMsg, PairOffer, Progress, Role, ServerMessage, State } from "../shared/protocol";
+import type { ClientMessage, ErrorMsg, GroupOffer, Progress, Role, ServerMessage, State } from "../shared/protocol";
 
 export type ConnStatus = "connecting" | "open" | "closed";
 
@@ -8,8 +8,8 @@ const NO_RECONNECT_CODES = new Set([4001, 4003, 4004, 4010]);
 
 export function useGame(code: string, role: Role, opts?: { playerId?: string; token?: string }) {
   const [state, setState] = useState<State | null>(null);
-  const [pairOffer, setPairOffer] = useState<PairOffer | null>(null);
-  const [pairsDone, setPairsDone] = useState(false);
+  const [groupOffer, setGroupOffer] = useState<GroupOffer | null>(null);
+  const [groupDone, setGroupDone] = useState(false);
   const [error, setError] = useState<ErrorMsg | null>(null);
   const [status, setStatus] = useState<ConnStatus>("connecting");
   const [terminalCode, setTerminalCode] = useState<number | null>(null);
@@ -40,12 +40,12 @@ export function useGame(code: string, role: Role, opts?: { playerId?: string; to
           setProgress(null);
         }
         setState(msg);
-      } else if (msg.type === "pair.offer") {
-        setPairOffer(msg);
-        setPairsDone(false);
-      } else if (msg.type === "pair.done") {
-        setPairOffer(null);
-        setPairsDone(true);
+      } else if (msg.type === "group.offer") {
+        setGroupOffer(msg);
+        setGroupDone(false);
+      } else if (msg.type === "group.done") {
+        setGroupOffer(null);
+        setGroupDone(true);
       } else if (msg.type === "progress") {
         setProgress(msg);
       } else if (msg.type === "error") {
@@ -63,5 +63,5 @@ export function useGame(code: string, role: Role, opts?: { playerId?: string; to
   const send = useCallback((msg: ClientMessage) => socket.send(JSON.stringify(msg)), [socket]);
   const serverNow = useCallback(() => Date.now() + offsetRef.current, []);
 
-  return { state, pairOffer, pairsDone, progress, error, status, terminalCode, send, serverNow };
+  return { state, groupOffer, groupDone, progress, error, status, terminalCode, send, serverNow };
 }

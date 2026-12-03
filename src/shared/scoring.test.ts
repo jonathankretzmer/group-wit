@@ -6,7 +6,7 @@ import {
   WIN_BONUS,
   computeAnswerQualifyingPoints,
   computeVotePoints,
-  decideFinaleWinner,
+  decideGroupWinner,
   qualifyingScore,
   rankAnswers,
   scoreRound,
@@ -33,7 +33,7 @@ describe("computeAnswerQualifyingPoints", () => {
 });
 
 describe("computeVotePoints", () => {
-  it("awards 2 points per vote, capped at pairsPerVoter", () => {
+  it("awards 2 points per vote, capped at groupsPerVoter", () => {
     expect(computeVotePoints(5, 8)).toBe(10);
     expect(computeVotePoints(12, 8)).toBe(16);
   });
@@ -67,35 +67,48 @@ describe("rankAnswers tie-breaks (D16)", () => {
   });
 });
 
-describe("decideFinaleWinner (§5.3)", () => {
+describe("decideGroupWinner (§5.3)", () => {
   it("picks the finalist with more finale votes", () => {
     const a = { id: "a", authorId: "p-a", wins: 0, comparisons: 0, submittedAt: 100 };
     const b = { id: "b", authorId: "p-b", wins: 0, comparisons: 0, submittedAt: 100 };
-    expect(decideFinaleWinner(a, b, 10, 4).winnerIds).toEqual(["p-a"]);
+    expect(decideGroupWinner([a, b], { a: 10, b: 4 }).winnerIds).toEqual(["p-a"]);
+  });
+
+  it("generalises to more than two finalists", () => {
+    const a = { id: "a", authorId: "p-a", wins: 0, comparisons: 0, submittedAt: 100 };
+    const b = { id: "b", authorId: "p-b", wins: 0, comparisons: 0, submittedAt: 100 };
+    const c = { id: "c", authorId: "p-c", wins: 0, comparisons: 0, submittedAt: 100 };
+    expect(decideGroupWinner([a, b, c], { a: 2, b: 7, c: 1 }).winnerIds).toEqual(["p-b"]);
   });
 
   it("breaks a vote tie by higher qualifying score", () => {
     const a = { id: "a", authorId: "p-a", wins: 5, comparisons: 5, submittedAt: 100 };
     const b = { id: "b", authorId: "p-b", wins: 1, comparisons: 5, submittedAt: 100 };
-    expect(decideFinaleWinner(a, b, 3, 3).winnerIds).toEqual(["p-a"]);
+    expect(decideGroupWinner([a, b], { a: 3, b: 3 }).winnerIds).toEqual(["p-a"]);
   });
 
   it("breaks a score tie by earlier submission", () => {
     const a = { id: "a", authorId: "p-a", wins: 2, comparisons: 2, submittedAt: 50 };
     const b = { id: "b", authorId: "p-b", wins: 2, comparisons: 2, submittedAt: 150 };
-    expect(decideFinaleWinner(a, b, 0, 0).winnerIds).toEqual(["p-a"]);
+    expect(decideGroupWinner([a, b], {}).winnerIds).toEqual(["p-a"]);
   });
 
   it("declares co-winners on an exact dead heat", () => {
     const a = { id: "a", authorId: "p-a", wins: 2, comparisons: 2, submittedAt: 100 };
     const b = { id: "b", authorId: "p-b", wins: 2, comparisons: 2, submittedAt: 100 };
-    expect(decideFinaleWinner(a, b, 5, 5).winnerIds.sort()).toEqual(["p-a", "p-b"]);
+    expect(decideGroupWinner([a, b], { a: 5, b: 5 }).winnerIds.sort()).toEqual(["p-a", "p-b"]);
+  });
+
+  it("falls back to qualifying score when there are no finale votes at all (no finale ran, D27)", () => {
+    const a = { id: "a", authorId: "p-a", wins: 4, comparisons: 4, submittedAt: 100 };
+    const b = { id: "b", authorId: "p-b", wins: 1, comparisons: 4, submittedAt: 100 };
+    expect(decideGroupWinner([a, b], {}).winnerIds).toEqual(["p-a"]);
   });
 });
 
 describe("scoreRound (§5-6 edge cases)", () => {
   it("N=0: void, no events", () => {
-    const result = scoreRound({ roundSeed: "r1", answers: [], votesCastByVoter: {}, pairsPerVoter: 8 });
+    const result = scoreRound({ roundSeed: "r1", answers: [], votesCastByVoter: {}, groupsPerVoter: 8 });
     expect(result.events).toEqual([]);
     expect(result.winnerPlayerIds).toEqual([]);
   });
@@ -105,7 +118,7 @@ describe("scoreRound (§5-6 edge cases)", () => {
       roundSeed: "r1",
       answers: [{ id: "a", authorId: "p-a", wins: 0, comparisons: 0, submittedAt: 100 }],
       votesCastByVoter: { "p-b": 3 },
-      pairsPerVoter: 8,
+      groupsPerVoter: 8,
     });
     expect(result.events).toEqual([{ playerId: "p-a", kind: "walkover", points: WALKOVER_POINTS }]);
     expect(result.winnerPlayerIds).toEqual(["p-a"]);
@@ -119,9 +132,10 @@ describe("scoreRound (§5-6 edge cases)", () => {
     const result = scoreRound({
       roundSeed: "r1",
       answers,
+      finalistIds: ["a", "b"],
       finaleVotes: { a: 6, b: 4 },
       votesCastByVoter: {},
-      pairsPerVoter: 8,
+      groupsPerVoter: 8,
     });
     expect(result.events.some((e) => e.kind === "qualifying")).toBe(false);
     expect(result.events).toEqual(
@@ -143,9 +157,10 @@ describe("scoreRound (§5-6 edge cases)", () => {
     const result = scoreRound({
       roundSeed: "r1",
       answers,
+      finalistIds: ["a", "b"],
       finaleVotes: { a: 3, b: 0 },
       votesCastByVoter: {},
-      pairsPerVoter: 8,
+      groupsPerVoter: 8,
     });
     expect(result.events).toEqual(
       expect.arrayContaining([{ playerId: "p-a", kind: "sweep", points: SWEEP_BONUS }]),
@@ -160,11 +175,28 @@ describe("scoreRound (§5-6 edge cases)", () => {
     const result = scoreRound({
       roundSeed: "r1",
       answers,
+      finalistIds: ["a", "b"],
       finaleVotes: { a: 2, b: 0 },
       votesCastByVoter: {},
-      pairsPerVoter: 8,
+      groupsPerVoter: 8,
     });
     expect(result.events.some((e) => e.kind === "sweep")).toBe(false);
+  });
+
+  it("N=2 with finaleDramaRound off (no finale votes): winner falls back to qualifying score", () => {
+    const answers = [
+      { id: "a", authorId: "p-a", wins: 0, comparisons: 0, submittedAt: 100 },
+      { id: "b", authorId: "p-b", wins: 0, comparisons: 0, submittedAt: 200 },
+    ];
+    const result = scoreRound({
+      roundSeed: "r1",
+      answers,
+      finalistIds: ["a", "b"],
+      votesCastByVoter: {},
+      groupsPerVoter: 8,
+    });
+    expect(result.events.some((e) => e.kind === "finale" || e.kind === "sweep")).toBe(false);
+    expect(result.winnerPlayerIds).toEqual(["p-a"]); // earlier submittedAt
   });
 
   it("runs a full N>=3 round end to end with vote points", () => {
@@ -179,7 +211,7 @@ describe("scoreRound (§5-6 edge cases)", () => {
       finalistIds: ["a", "b"],
       finaleVotes: { a: 5, b: 2 },
       votesCastByVoter: { "p-c": 8 },
-      pairsPerVoter: 8,
+      groupsPerVoter: 8,
     });
     expect(result.events).toEqual(
       expect.arrayContaining([
@@ -192,5 +224,33 @@ describe("scoreRound (§5-6 edge cases)", () => {
         { playerId: "p-a", kind: "win", points: WIN_BONUS },
       ]),
     );
+  });
+
+  it("generalises finalists to more than two when votingGroupSize > 2", () => {
+    const answers = [
+      { id: "a", authorId: "p-a", wins: 5, comparisons: 5, submittedAt: 100 },
+      { id: "b", authorId: "p-b", wins: 4, comparisons: 5, submittedAt: 100 },
+      { id: "c", authorId: "p-c", wins: 3, comparisons: 5, submittedAt: 100 },
+      { id: "d", authorId: "p-d", wins: 0, comparisons: 5, submittedAt: 100 },
+    ];
+    const result = scoreRound({
+      roundSeed: "r1",
+      answers,
+      finalistIds: ["a", "b", "c"],
+      finaleVotes: { a: 1, b: 5, c: 2 },
+      votesCastByVoter: {},
+      groupsPerVoter: 8,
+    });
+    expect(result.finalistPlayerIds.sort()).toEqual(["p-a", "p-b", "p-c"]);
+    expect(result.winnerPlayerIds).toEqual(["p-b"]);
+    expect(result.events).toEqual(
+      expect.arrayContaining([
+        { playerId: "p-a", kind: "finalist", points: FINALIST_BONUS },
+        { playerId: "p-b", kind: "finalist", points: FINALIST_BONUS },
+        { playerId: "p-c", kind: "finalist", points: FINALIST_BONUS },
+        { playerId: "p-b", kind: "win", points: WIN_BONUS },
+      ]),
+    );
+    expect(result.events.some((e) => e.playerId === "p-d" && e.kind === "finalist")).toBe(false);
   });
 });

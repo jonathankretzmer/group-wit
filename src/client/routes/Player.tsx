@@ -1,9 +1,9 @@
 import { useEffect, useMemo, useState } from "react";
 import { useParams } from "react-router";
 import { useGame } from "../useGame";
-import { getOrCreatePlayerId } from "../idStore";
+import { getOrCreatePlayerId, getStoredNickname, setStoredNickname } from "../idStore";
 import { Countdown } from "../components/Countdown";
-import type { AnswerPublic, PairOffer, PlayerRoundSummary } from "../../shared/protocol";
+import type { AnswerPublic, GroupOffer, LeaderRow, PlayerRoundSummary } from "../../shared/protocol";
 
 function terminalMessage(code: number): string {
   switch (code) {
@@ -23,11 +23,11 @@ function terminalMessage(code: number): string {
 export function Player() {
   const { code = "" } = useParams();
   const playerId = useMemo(() => getOrCreatePlayerId(code), [code]);
-  const { state, pairOffer, pairsDone, error, status, terminalCode, send, serverNow } = useGame(code, "player", {
+  const { state, groupOffer, groupDone, error, status, terminalCode, send, serverNow } = useGame(code, "player", {
     playerId,
   });
 
-  const [nickname, setNickname] = useState("");
+  const [nickname, setNickname] = useState(() => getStoredNickname());
   const [answerText, setAnswerText] = useState("");
   const joined = !!state?.me?.nickname;
 
@@ -59,7 +59,11 @@ export function Player() {
           className="panel"
           onSubmit={(e) => {
             e.preventDefault();
-            if (nickname.trim()) send({ type: "join", nickname: nickname.trim() });
+            const trimmed = nickname.trim();
+            if (trimmed) {
+              setStoredNickname(trimmed);
+              send({ type: "join", nickname: trimmed });
+            }
           }}
         >
           <div className="field">
@@ -120,9 +124,9 @@ export function Player() {
       {phase === "VOTE" && (
         <VotePane
           prompt={state!.round?.prompt}
-          pairOffer={pairOffer}
-          pairsDone={pairsDone}
-          onVote={(pairId, choice) => send({ type: "pair.vote", pairId, choice })}
+          groupOffer={groupOffer}
+          groupDone={groupDone}
+          onVote={(groupId, choice) => send({ type: "group.vote", groupId, choice })}
         />
       )}
 
@@ -139,12 +143,16 @@ export function Player() {
           <div className="prompt-card">
             <p className="prompt">{state!.round.prompt}</p>
           </div>
-          <p>Your answer made the final two — sit back while everyone else votes!</p>
+          <p>Your answer made the final cut — sit back while everyone else votes!</p>
         </>
       )}
 
       {phase === "RESULTS" &&
         (me?.lastRound ? <ResultsPane summary={me.lastRound} /> : <p>No points this round.</p>)}
+
+      {(phase === "LOBBY" || phase === "RESULTS") && state!.leaderboard && (
+        <PlayerLeaderboard rows={state!.leaderboard} />
+      )}
 
       {phase === "ENDED" && (
         <>
@@ -242,17 +250,17 @@ function AnswerForm({
 
 function VotePane({
   prompt,
-  pairOffer,
-  pairsDone,
+  groupOffer,
+  groupDone,
   onVote,
 }: {
   prompt?: string;
-  pairOffer: PairOffer | null;
-  pairsDone: boolean;
-  onVote: (pairId: string, choice: "l" | "r" | "skip") => void;
+  groupOffer: GroupOffer | null;
+  groupDone: boolean;
+  onVote: (groupId: string, choice: string) => void;
 }) {
-  if (pairsDone) return <p>You're done voting — waiting for everyone else…</p>;
-  if (!pairOffer) return <p>Loading the next pair…</p>;
+  if (groupDone) return <p>You're done voting — waiting for everyone else…</p>;
+  if (!groupOffer) return <p>Loading the next group…</p>;
   return (
     <>
       {prompt && (
@@ -262,14 +270,13 @@ function VotePane({
       )}
       <p className="panel-title">Which is funnier?</p>
       <div className="tap-targets">
-        <button className="tap-target" onClick={() => onVote(pairOffer.pairId, "l")}>
-          {pairOffer.left.text}
-        </button>
-        <button className="tap-target" onClick={() => onVote(pairOffer.pairId, "r")}>
-          {pairOffer.right.text}
-        </button>
+        {groupOffer.candidates.map((c) => (
+          <button key={c.id} className="tap-target" onClick={() => onVote(groupOffer.groupId, c.id)}>
+            {c.text}
+          </button>
+        ))}
       </div>
-      <button className="btn-quiet" onClick={() => onVote(pairOffer.pairId, "skip")}>
+      <button className="btn-quiet" onClick={() => onVote(groupOffer.groupId, "skip")}>
         Can't decide
       </button>
     </>
@@ -283,9 +290,9 @@ function FinalePane({
   onVote,
 }: {
   prompt: string;
-  finalists: { a: AnswerPublic; b: AnswerPublic };
-  myVote?: "a" | "b";
-  onVote: (choice: "a" | "b") => void;
+  finalists: AnswerPublic[];
+  myVote?: string;
+  onVote: (choice: string) => void;
 }) {
   return (
     <>
@@ -294,12 +301,11 @@ function FinalePane({
       </div>
       <p className="panel-title">Pick the funnier finalist</p>
       <div className="tap-targets">
-        <button className="tap-target" onClick={() => onVote("a")} aria-pressed={myVote === "a"}>
-          {finalists.a.text}
-        </button>
-        <button className="tap-target" onClick={() => onVote("b")} aria-pressed={myVote === "b"}>
-          {finalists.b.text}
-        </button>
+        {finalists.map((f) => (
+          <button key={f.id} className="tap-target" onClick={() => onVote(f.id)} aria-pressed={myVote === f.id}>
+            {f.text}
+          </button>
+        ))}
       </div>
       {myVote && <p>Your vote is saved — you can change it until the deadline.</p>}
     </>
@@ -324,6 +330,37 @@ function ResultsPane({ summary }: { summary: PlayerRoundSummary }) {
       <p>
         New rank: <strong>#{summary.newRank}</strong>
       </p>
+    </div>
+  );
+}
+
+function PlayerLeaderboard({ rows }: { rows: LeaderRow[] }) {
+  const top10 = rows.length > 10 ? rows.slice(0, 10) : rows;
+  const myRow = rows.length > 10 ? rows[rows.length - 1] : undefined;
+  return (
+    <div className="panel">
+      <p className="panel-title">Leaderboard</p>
+      <ol className="leaderboard">
+        {top10.map((r) => (
+          <li key={r.playerId} className={r.rank === 1 ? "rank-1" : undefined}>
+            <span className="rank">#{r.rank}</span>
+            <span className="name">{r.nickname}</span>
+            <span className="score">{r.score}</span>
+          </li>
+        ))}
+      </ol>
+      {myRow && (
+        <>
+          <p className="round-tag">{myRow.rank - 1} players ahead of you</p>
+          <ol className="leaderboard">
+            <li>
+              <span className="rank">#{myRow.rank}</span>
+              <span className="name">{myRow.nickname}</span>
+              <span className="score">{myRow.score}</span>
+            </li>
+          </ol>
+        </>
+      )}
     </div>
   );
 }

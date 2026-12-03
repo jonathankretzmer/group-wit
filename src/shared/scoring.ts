@@ -45,8 +45,8 @@ export function computeFinaleSharePoints(voteShare: number): number {
   return Math.round(FINALE_POOL * voteShare);
 }
 
-export function computeVotePoints(votesCast: number, pairsPerVoter: number): number {
-  return VOTE_POINTS * Math.min(votesCast, pairsPerVoter);
+export function computeVotePoints(votesCast: number, groupsPerVoter: number): number {
+  return VOTE_POINTS * Math.min(votesCast, groupsPerVoter);
 }
 
 /** Deterministic per-round, order-independent of input order (FNV-1a). */
@@ -87,51 +87,53 @@ export function rankAnswers<T extends RankableAnswer>(answers: T[], roundSeed: s
 
 export type FinaleResult = {
   winnerIds: string[];
-  voteSplit: { a: number; b: number };
+  voteSplit: Record<string, number>;
 };
 
 /**
- * Finale winner (§5.3): more votes; tie -> higher qualifying score; tie ->
- * earlier `submittedAt`; exact dead heat -> co-winners.
+ * Finale winner (§5.3), generalized to any number of finalists: most finale
+ * votes; tie -> higher qualifying score; tie -> earlier `submittedAt`; tie on
+ * every criterion (an exact dead heat) -> co-winners, among however many
+ * finalists remain tied. `votes` is empty when no finale ran or nobody
+ * voted, which falls straight through to the qualifying-score tie-break
+ * (D27) — the same code path either way.
  */
-export function decideFinaleWinner(
-  finalistA: RoundAnswerInput,
-  finalistB: RoundAnswerInput,
-  votesA: number,
-  votesB: number,
+export function decideGroupWinner(
+  finalists: RoundAnswerInput[],
+  votes: Record<string, number>,
 ): FinaleResult {
-  const voteSplit = { a: votesA, b: votesB };
-  if (votesA !== votesB) {
-    return { winnerIds: [votesA > votesB ? finalistA.authorId : finalistB.authorId], voteSplit };
+  const voteSplit = votes;
+  let candidates = finalists;
+
+  const total = Object.values(votes).reduce((a, b) => a + b, 0);
+  if (total > 0) {
+    const maxVotes = Math.max(...candidates.map((f) => votes[f.id] ?? 0));
+    candidates = candidates.filter((f) => (votes[f.id] ?? 0) === maxVotes);
   }
 
-  const scoreA = qualifyingScore(finalistA.wins, finalistA.comparisons);
-  const scoreB = qualifyingScore(finalistB.wins, finalistB.comparisons);
-  if (scoreA !== scoreB) {
-    return { winnerIds: [scoreA > scoreB ? finalistA.authorId : finalistB.authorId], voteSplit };
+  if (candidates.length > 1) {
+    const maxScore = Math.max(...candidates.map((f) => qualifyingScore(f.wins, f.comparisons)));
+    candidates = candidates.filter((f) => qualifyingScore(f.wins, f.comparisons) === maxScore);
   }
 
-  if (finalistA.submittedAt !== finalistB.submittedAt) {
-    return {
-      winnerIds: [
-        finalistA.submittedAt < finalistB.submittedAt ? finalistA.authorId : finalistB.authorId,
-      ],
-      voteSplit,
-    };
+  if (candidates.length > 1) {
+    const minSubmitted = Math.min(...candidates.map((f) => f.submittedAt));
+    candidates = candidates.filter((f) => f.submittedAt === minSubmitted);
   }
 
-  return { winnerIds: [finalistA.authorId, finalistB.authorId], voteSplit };
+  return { winnerIds: candidates.map((f) => f.authorId), voteSplit };
 }
 
 export type ScoreRoundInput = {
   roundSeed: string;
   answers: RoundAnswerInput[];
-  /** Answer ids of the two finalists. Omit to let scoring rank and pick them (N=2 case). */
-  finalistIds?: [string, string];
-  finaleVotes?: { a: number; b: number };
-  /** playerId -> non-skip pairwise votes cast this round. */
+  /** Answer ids of the finalists (up to votingGroupSize). Omit to let scoring rank and pick them (N=2 case). */
+  finalistIds?: string[];
+  /** answerId -> finale vote count. Empty/omitted when no finale ran or nobody voted (D27). */
+  finaleVotes?: Record<string, number>;
+  /** playerId -> non-skip group votes cast this round. */
   votesCastByVoter: Record<string, number>;
-  pairsPerVoter: number;
+  groupsPerVoter: number;
 };
 
 export type ScoreRoundResult = {
@@ -142,7 +144,7 @@ export type ScoreRoundResult = {
 
 /** Pure per-round scoring (§6). Given correct phase-aware inputs; no DB/DO access. */
 export function scoreRound(input: ScoreRoundInput): ScoreRoundResult {
-  const { answers, roundSeed, pairsPerVoter } = input;
+  const { answers, roundSeed, groupsPerVoter } = input;
   const n = answers.length;
 
   if (n === 0) {
@@ -161,7 +163,7 @@ export function scoreRound(input: ScoreRoundInput): ScoreRoundResult {
   const events: ScoreEvent[] = [];
 
   for (const [playerId, votesCast] of Object.entries(input.votesCastByVoter)) {
-    const points = computeVotePoints(votesCast, pairsPerVoter);
+    const points = computeVotePoints(votesCast, groupsPerVoter);
     if (points > 0) events.push({ playerId, kind: "votes", points });
   }
 
@@ -172,37 +174,35 @@ export function scoreRound(input: ScoreRoundInput): ScoreRoundResult {
     }
   }
 
-  const [finA, finB] = input.finalistIds
-    ? (input.finalistIds.map((id) => answers.find((a) => a.id === id)!) as [
-        RoundAnswerInput,
-        RoundAnswerInput,
-      ])
-    : (rankAnswers(answers, roundSeed).slice(0, 2) as [RoundAnswerInput, RoundAnswerInput]);
+  const byId = new Map(answers.map((a) => [a.id, a]));
+  const finalists: RoundAnswerInput[] = input.finalistIds
+    ? input.finalistIds.map((id) => byId.get(id)!)
+    : rankAnswers(answers, roundSeed).slice(0, 2);
 
-  events.push({ playerId: finA.authorId, kind: "finalist", points: FINALIST_BONUS });
-  events.push({ playerId: finB.authorId, kind: "finalist", points: FINALIST_BONUS });
+  for (const f of finalists) {
+    events.push({ playerId: f.authorId, kind: "finalist", points: FINALIST_BONUS });
+  }
 
-  const votesA = input.finaleVotes?.a ?? 0;
-  const votesB = input.finaleVotes?.b ?? 0;
-  const totalFinaleVotes = votesA + votesB;
+  const finaleVotes = input.finaleVotes ?? {};
+  const totalFinaleVotes = Object.values(finaleVotes).reduce((a, b) => a + b, 0);
 
   if (totalFinaleVotes > 0) {
-    const pointsA = computeFinaleSharePoints(votesA / totalFinaleVotes);
-    const pointsB = computeFinaleSharePoints(votesB / totalFinaleVotes);
-    if (pointsA > 0) events.push({ playerId: finA.authorId, kind: "finale", points: pointsA });
-    if (pointsB > 0) events.push({ playerId: finB.authorId, kind: "finale", points: pointsB });
+    for (const f of finalists) {
+      const votes = finaleVotes[f.id] ?? 0;
+      const points = computeFinaleSharePoints(votes / totalFinaleVotes);
+      if (points > 0) events.push({ playerId: f.authorId, kind: "finale", points });
+    }
 
     if (totalFinaleVotes >= 3) {
-      if (votesA === totalFinaleVotes) {
-        events.push({ playerId: finA.authorId, kind: "sweep", points: SWEEP_BONUS });
-      }
-      if (votesB === totalFinaleVotes) {
-        events.push({ playerId: finB.authorId, kind: "sweep", points: SWEEP_BONUS });
+      for (const f of finalists) {
+        if ((finaleVotes[f.id] ?? 0) === totalFinaleVotes) {
+          events.push({ playerId: f.authorId, kind: "sweep", points: SWEEP_BONUS });
+        }
       }
     }
   }
 
-  const finale = decideFinaleWinner(finA, finB, votesA, votesB);
+  const finale = decideGroupWinner(finalists, finaleVotes);
   for (const winnerAuthorId of finale.winnerIds) {
     events.push({ playerId: winnerAuthorId, kind: "win", points: WIN_BONUS });
   }
@@ -210,6 +210,6 @@ export function scoreRound(input: ScoreRoundInput): ScoreRoundResult {
   return {
     events,
     winnerPlayerIds: finale.winnerIds,
-    finalistPlayerIds: [finA.authorId, finB.authorId],
+    finalistPlayerIds: finalists.map((f) => f.authorId),
   };
 }

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
-import { setHostToken } from "../idStore";
+import { clearHostDefaults, getHostDefaults, setHostDefaults, setHostToken } from "../idStore";
 
 type LibraryMeta = { id: string; name: string; description: string; promptCount: number };
 
@@ -23,12 +23,25 @@ export function Home() {
       .then((data) => setLibraries(data as LibraryMeta[]));
   }, []);
 
+  useEffect(() => {
+    const defaults = getHostDefaults();
+    if (!defaults) return;
+    setLibraryIds(defaults.libraryIds);
+    if (typeof defaults.settings.numRounds === "number") setNumRounds(defaults.settings.numRounds);
+  }, []);
+
   function toggleLibrary(id: string) {
     setLibraryIds((prev) => (prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]));
   }
 
   function setRounds(n: number) {
     setNumRounds(Math.min(MAX_ROUNDS, Math.max(MIN_ROUNDS, n)));
+  }
+
+  function resetDefaults() {
+    clearHostDefaults();
+    setLibraryIds([]);
+    setNumRounds(DEFAULT_ROUNDS);
   }
 
   function handleJoin(e: FormEvent) {
@@ -41,14 +54,17 @@ export function Home() {
     setCreating(true);
     setCreateError(null);
     try {
+      const storedSettings = getHostDefaults()?.settings ?? {};
+      const settings = { ...storedSettings, numRounds };
       const res = await fetch("/api/games", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ libraryIds, settings: { numRounds } }),
+        body: JSON.stringify({ libraryIds, settings }),
       });
       if (!res.ok) throw new Error("create_failed");
       const data = (await res.json()) as { code: string; hostToken: string };
       setHostToken(data.code, data.hostToken);
+      setHostDefaults({ libraryIds, settings });
       navigate(`/host/${data.code}`);
     } catch {
       setCreateError("Could not create a game. Try again.");
@@ -126,9 +142,14 @@ export function Home() {
             </div>
           </div>
 
-          <button className="btn-primary" onClick={handleHost} disabled={creating || libraryIds.length === 0}>
-            {creating ? "Creating…" : "Host a game"}
-          </button>
+          <div className="control-group">
+            <button className="btn-primary" onClick={handleHost} disabled={creating || libraryIds.length === 0}>
+              {creating ? "Creating…" : "Host a game"}
+            </button>
+            <button type="button" className="btn-quiet" onClick={resetDefaults}>
+              Reset to defaults
+            </button>
+          </div>
           {createError && <p className="error-banner">{createError}</p>}
         </section>
       </div>

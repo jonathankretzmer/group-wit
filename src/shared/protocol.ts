@@ -10,7 +10,10 @@ export const SettingsSchema = z.object({
   answerSecs: z.number().int().min(20).max(180).default(30),
   voteSecs: z.number().int().min(15).max(120).default(30),
   finaleSecs: z.number().int().min(10).max(60).default(10),
-  pairsPerVoter: z.number().int().min(3).max(20).default(8),
+  votingGroupSize: z.number().int().min(2).max(8).default(2),
+  groupsPerVoter: z.number().int().min(1).max(20).default(8),
+  extraVoting: z.boolean().default(true),
+  finaleDramaRound: z.boolean().default(true),
   maxAnswerChars: z.number().int().min(20).max(140).default(80),
   maxPlayers: z.number().int().min(1).max(500).default(200),
   expiryHours: z.number().int().min(1).default(24),
@@ -44,17 +47,17 @@ const PassSchema = z.object({
   msgId: z.string().optional(),
 });
 
-const PairVoteSchema = z.object({
-  type: z.literal("pair.vote"),
-  pairId: z.string(),
-  choice: z.enum(["l", "r", "skip"]),
+const GroupVoteSchema = z.object({
+  type: z.literal("group.vote"),
+  groupId: z.string(),
+  choice: z.string(), // an answer id, or "skip"
   msgId: z.string().optional(),
 });
 
 const FinaleVoteSchema = z.object({
   type: z.literal("finale.vote"),
   roundId: z.string(),
-  choice: z.enum(["a", "b"]),
+  choice: z.string(), // a finalist answer id
   msgId: z.string().optional(),
 });
 
@@ -92,7 +95,7 @@ export const ClientMessageSchema = z.discriminatedUnion("type", [
   JoinSchema,
   SubmitAnswerSchema,
   PassSchema,
-  PairVoteSchema,
+  GroupVoteSchema,
   FinaleVoteSchema,
   SetLibrariesSchema,
   RerollSchema,
@@ -117,7 +120,7 @@ export const ERROR_CODES = [
   "nickname_invalid",
   "answer_invalid",
   "not_eligible",
-  "unknown_pair",
+  "unknown_group",
   "already_voted",
   "forbidden",
   "unknown_library",
@@ -157,11 +160,9 @@ export type RoundResults = {
   void?: boolean;
   walkover?: boolean;
   winnerIds?: string[];
-  finaleVoteSplit?: { a: number; b: number };
-  finalists?: {
-    a: AnswerPublic & { authorId: string; authorNickname: string };
-    b: AnswerPublic & { authorId: string; authorNickname: string };
-  };
+  /** Present only when a finale vote actually ran; absent means a qualifying-score replay. */
+  finaleVoteSplit?: Record<string, number>;
+  finalists?: RoundResultAnswer[];
   topAnswers?: RoundResultAnswer[];
 };
 
@@ -188,7 +189,7 @@ export type State = {
     number: number;
     prompt: string;
     answerCount?: number;
-    finalists?: { a: AnswerPublic; b: AnswerPublic };
+    finalists?: AnswerPublic[];
     results?: RoundResults;
   };
   playerCount: number;
@@ -211,21 +212,20 @@ export type State = {
     passed?: boolean;
     canAnswer?: boolean;
     canVote?: boolean;
-    finaleVote?: "a" | "b";
+    finaleVote?: string;
     lastRound?: PlayerRoundSummary;
   };
 };
 
-export type PairOffer = {
-  type: "pair.offer";
-  pairId: string;
-  left: AnswerPublic;
-  right: AnswerPublic;
+export type GroupOffer = {
+  type: "group.offer";
+  groupId: string;
+  candidates: AnswerPublic[];
   index: number;
   cap: number;
 };
 
-export type PairsDone = { type: "pair.done" };
+export type GroupDone = { type: "group.done" };
 
 export type Progress = {
   type: "progress";
@@ -245,4 +245,4 @@ export type ErrorMsg = {
   msgId?: string;
 };
 
-export type ServerMessage = Welcome | State | PairOffer | PairsDone | Progress | Ack | ErrorMsg;
+export type ServerMessage = Welcome | State | GroupOffer | GroupDone | Progress | Ack | ErrorMsg;
