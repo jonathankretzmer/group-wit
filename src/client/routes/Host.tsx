@@ -96,11 +96,7 @@ export function Host() {
         )}
       </div>
 
-      {state.host && (
-        <p className="round-tag">
-          {state.host.libraryNames.join(" + ")} — {state.host.remainingPrompts} prompts left
-        </p>
-      )}
+      {state.host && <p className="round-tag">{state.host.libraryNames.join(" + ")}</p>}
 
       {state.host?.promptPreview && (
         <div className="prompt-card">
@@ -133,9 +129,10 @@ export function Host() {
             key={phase}
             currentLibraryIds={state.host.libraryIds}
             currentNumRounds={state.host.settings.numRounds}
-            onSave={(libraryIds, numRounds) => {
+            currentUseTimer={state.host.settings.useTimer}
+            onSave={(libraryIds, numRounds, useTimer) => {
               send({ type: "host.setLibraries", libraryIds });
-              send({ type: "host.settings", settings: { numRounds } });
+              send({ type: "host.settings", settings: { numRounds, useTimer } });
               setSettingsOpen(false);
             }}
           />
@@ -148,7 +145,7 @@ export function Host() {
               <button className="btn-primary" onClick={() => send({ type: "host.advance" })}>
                 Advance
               </button>
-              <button onClick={() => send({ type: "host.extend" })}>+15s</button>
+              {state.host?.settings.useTimer && <button onClick={() => send({ type: "host.extend" })}>+15s</button>}
               <button className="btn-danger" onClick={() => send({ type: "host.cancelRound" })}>
                 Cancel round
               </button>
@@ -206,15 +203,18 @@ function PlayerList({
 function SettingsPanel({
   currentLibraryIds,
   currentNumRounds,
+  currentUseTimer,
   onSave,
 }: {
   currentLibraryIds: string[];
   currentNumRounds: number;
-  onSave: (libraryIds: string[], numRounds: number) => void;
+  currentUseTimer: boolean;
+  onSave: (libraryIds: string[], numRounds: number, useTimer: boolean) => void;
 }) {
   const [libraries, setLibraries] = useState<LibraryMeta[]>([]);
   const [libraryIds, setLibraryIds] = useState<string[]>(currentLibraryIds);
   const [numRounds, setNumRounds] = useState(currentNumRounds);
+  const [useTimer, setUseTimer] = useState(currentUseTimer);
 
   useEffect(() => {
     fetch("/api/libraries")
@@ -269,7 +269,17 @@ function SettingsPanel({
           </button>
         </div>
       </div>
-      <button className="btn-primary" disabled={libraryIds.length === 0} onClick={() => onSave(libraryIds, numRounds)}>
+      <div className="field">
+        <label className="checkbox-row">
+          <input type="checkbox" checked={useTimer} onChange={(e) => setUseTimer(e.target.checked)} />
+          Use a timer for answer/vote/finale phases
+        </label>
+      </div>
+      <button
+        className="btn-primary"
+        disabled={libraryIds.length === 0}
+        onClick={() => onSave(libraryIds, numRounds, useTimer)}
+      >
         Save settings
       </button>
     </div>

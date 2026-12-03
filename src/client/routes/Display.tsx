@@ -51,8 +51,11 @@ export function Display() {
         </>
       )}
 
-      {phase === "VOTE" && (
+      {phase === "VOTE" && state.round && (
         <>
+          <div className="prompt-card">
+            <p className="prompt">{state.round.prompt}</p>
+          </div>
           <p className="panel-title">Voting…</p>
           <p>{progress?.votesCast ?? 0} votes cast</p>
         </>
@@ -71,7 +74,9 @@ export function Display() {
         </>
       )}
 
-      {phase === "RESULTS" && state.round?.results && <ResultsDisplay results={state.round.results} />}
+      {phase === "RESULTS" && state.round?.results && (
+        <ResultsDisplay prompt={state.round.prompt} results={state.round.results} />
+      )}
 
       {(phase === "LOBBY" || phase === "RESULTS") && state.leaderboard && (
         <Leaderboard rows={state.leaderboard} />
@@ -104,10 +109,13 @@ function Leaderboard({ rows }: { rows: LeaderRow[] }) {
   );
 }
 
-function ResultsDisplay({ results }: { results: RoundResults }) {
+function ResultsDisplay({ prompt, results }: { prompt: string; results: RoundResults }) {
   if (results.void) return <p>No answers this round.</p>;
   return (
     <>
+      <div className="prompt-card">
+        <p className="prompt">{prompt}</p>
+      </div>
       {results.finalists && (
         <div className="tap-targets">
           <div className="tap-target">
