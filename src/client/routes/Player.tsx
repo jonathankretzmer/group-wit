@@ -100,6 +100,7 @@ export function Player() {
           Round {state!.round.number} of {state!.totalRounds}
         </span>
       )}
+      {status !== "open" && <p className="round-tag">Reconnecting…</p>}
       {error && <p className="error-banner">{error.message}</p>}
 
       {phase === "LOBBY" && <p>Waiting for the next round…</p>}
@@ -118,18 +119,28 @@ export function Player() {
 
       {phase === "VOTE" && (
         <VotePane
+          prompt={state!.round?.prompt}
           pairOffer={pairOffer}
           pairsDone={pairsDone}
           onVote={(pairId, choice) => send({ type: "pair.vote", pairId, choice })}
         />
       )}
 
-      {phase === "FINALE" && state!.round?.finalists && (
+      {phase === "FINALE" && state!.round?.finalists && me?.canVote && (
         <FinalePane
+          prompt={state!.round.prompt}
           finalists={state!.round.finalists}
           myVote={me?.finaleVote}
           onVote={(choice) => send({ type: "finale.vote", roundId: state!.round!.id, choice })}
         />
+      )}
+      {phase === "FINALE" && state!.round?.finalists && !me?.canVote && (
+        <>
+          <div className="prompt-card">
+            <p className="prompt">{state!.round.prompt}</p>
+          </div>
+          <p>Your answer made the final two — sit back while everyone else votes!</p>
+        </>
       )}
 
       {phase === "RESULTS" &&
@@ -230,10 +241,12 @@ function AnswerForm({
 }
 
 function VotePane({
+  prompt,
   pairOffer,
   pairsDone,
   onVote,
 }: {
+  prompt?: string;
   pairOffer: PairOffer | null;
   pairsDone: boolean;
   onVote: (pairId: string, choice: "l" | "r" | "skip") => void;
@@ -242,6 +255,11 @@ function VotePane({
   if (!pairOffer) return <p>Loading the next pair…</p>;
   return (
     <>
+      {prompt && (
+        <div className="prompt-card">
+          <p className="prompt">{prompt}</p>
+        </div>
+      )}
       <p className="panel-title">Which is funnier?</p>
       <div className="tap-targets">
         <button className="tap-target" onClick={() => onVote(pairOffer.pairId, "l")}>
@@ -259,16 +277,21 @@ function VotePane({
 }
 
 function FinalePane({
+  prompt,
   finalists,
   myVote,
   onVote,
 }: {
+  prompt: string;
   finalists: { a: AnswerPublic; b: AnswerPublic };
   myVote?: "a" | "b";
   onVote: (choice: "a" | "b") => void;
 }) {
   return (
     <>
+      <div className="prompt-card">
+        <p className="prompt">{prompt}</p>
+      </div>
       <p className="panel-title">Pick the funnier finalist</p>
       <div className="tap-targets">
         <button className="tap-target" onClick={() => onVote("a")} aria-pressed={myVote === "a"}>

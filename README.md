@@ -1,5 +1,7 @@
 # Group Wit
 
+[![CI](https://github.com/jonathankretzmer/group-wit/actions/workflows/ci.yml/badge.svg)](https://github.com/jonathankretzmer/group-wit/actions/workflows/ci.yml)
+
 A Quiplash-style party game for **big remote groups**. Everyone writes an answer to a prompt, everyone votes on pairs of anonymous answers on their own device, and the two best answers go head to head on the shared screen.
 
 Built for quick rounds between sprint-review demos on Teams or Zoom calls: about 70 seconds of timed phases per round (under 2 minutes with results), with a running leaderboard.
@@ -25,7 +27,26 @@ Before deploying (see M0 in `docs/SPEC.md`), you need:
 This list is kept up to date here as setup requirements change — check it again before each deploy.
 
 ## Self-hosting
-_Coming in M5: "Deploy to Cloudflare" button and setup notes._
+
+[![Deploy to Cloudflare](https://deploy.workers.cloudflare.com/button)](https://deploy.workers.cloudflare.com/?url=https://github.com/jonathankretzmer/group-wit)
+
+The button forks this repo into your own GitHub account, builds it, and deploys it to your Cloudflare account on the free `*.workers.dev` subdomain — enough to try the game. For real use, see the prerequisites above and:
+
+1. Add your own `env.<name>` block to `wrangler.jsonc` pointing `routes` at a domain you manage on Cloudflare (copy the `production` block as a starting point), so the game isn't blocked by a corporate filter on `*.workers.dev` (D14).
+2. Deploy with that environment: `pnpm run build && npx wrangler deploy --env <name>`, or adapt the `deploy` script in `package.json`.
+3. Durable Objects need to be enabled on your account (see prerequisite 2 above) before the first deploy; a fresh `wrangler deploy` applies the SQLite migration in `wrangler.jsonc` automatically.
+
+## Development
+
+```
+pnpm install
+pnpm run dev          # client + Worker, one dev server (see M0 in docs/SPEC.md)
+pnpm run test:all     # unit tests + Durable Object integration tests
+pnpm run validate-prompts
+pnpm run load-test -- --origin http://localhost:5173 --bots 150 --rounds 3   # SPEC §16
+```
+
+CI (`.github/workflows/ci.yml`) runs typecheck, both test suites, prompt validation and the build on every push and PR.
 
 ## Contributing prompts
 1. Add entries to the end of an existing file in `prompts/`, or create a new library.

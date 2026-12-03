@@ -6,6 +6,7 @@ export type Phase = z.infer<typeof PhaseSchema>;
 export type Role = "host" | "display" | "player";
 
 export const SettingsSchema = z.object({
+  useTimer: z.boolean().default(true),
   answerSecs: z.number().int().min(20).max(180).default(30),
   voteSecs: z.number().int().min(15).max(120).default(30),
   finaleSecs: z.number().int().min(10).max(60).default(10),
@@ -124,6 +125,7 @@ export const ERROR_CODES = [
   "no_rounds_left",
   "already_answered",
   "game_full",
+  "rate_limited",
 ] as const;
 export type ErrorCode = (typeof ERROR_CODES)[number];
 
@@ -198,6 +200,7 @@ export type State = {
     promptPreview?: { id: string; text: string };
     settings: Settings;
     remainingPrompts: number;
+    players: { id: string; nickname: string; score: number; connected: boolean }[];
   };
   me?: {
     nickname?: string;

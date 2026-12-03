@@ -31,6 +31,9 @@ import { getLibraries, mergedPrompts, pickRandomPrompt } from "../shared/librari
 const GRACE_MS = 3000;
 const EXTEND_MS = 15000;
 const MAX_EXTENSIONS = 3;
+const RATE_BURST = 20;
+const RATE_SUSTAINED_PER_SEC = 5;
+const PROGRESS_COALESCE_MS = 250;
 
 type ConnState = { role: Role; playerId?: string };
 
@@ -72,6 +75,8 @@ export class GameServer extends Server<Env> {
   private lastRoundSummaries: Map<string, PlayerRoundSummary> = new Map();
   private pairingState: PairingState | null = null;
   private seenPairs: Map<string, Set<string>> = new Map();
+  private rateBuckets: Map<string, { tokens: number; last: number }> = new Map();
+  private progressTimer: ReturnType<typeof setTimeout> | null = null;
 
   private get sqlFn(): db.SqlFn {
     return this.sql.bind(this);
@@ -210,12 +215,33 @@ export class GameServer extends Server<Env> {
     if (state.role === "player" && this.phase === "VOTE") this.offerNextPair(connection);
   }
 
-  async onClose(_connection: Connection) {
+  async onClose(connection: Connection) {
+    this.rateBuckets.delete(connection.id);
     this.maybeEarlyAdvance();
+  }
+
+  /** Token bucket per connection: 20 msg burst, refilling at 5/s (SPEC §13). */
+  private checkRateLimit(connection: Connection): boolean {
+    const now = Date.now();
+    const bucket = this.rateBuckets.get(connection.id) ?? { tokens: RATE_BURST, last: now };
+    const elapsedSec = (now - bucket.last) / 1000;
+    bucket.tokens = Math.min(RATE_BURST, bucket.tokens + elapsedSec * RATE_SUSTAINED_PER_SEC);
+    bucket.last = now;
+    if (bucket.tokens < 1) {
+      this.rateBuckets.set(connection.id, bucket);
+      return false;
+    }
+    bucket.tokens -= 1;
+    this.rateBuckets.set(connection.id, bucket);
+    return true;
   }
 
   async onMessage(connection: Connection, message: WSMessage) {
     if (!this.initialized || typeof message !== "string") return;
+    if (!this.checkRateLimit(connection)) {
+      this.sendError(connection, "rate_limited", "Too many messages — slow down");
+      return;
+    }
     let raw: unknown;
     try {
       raw = JSON.parse(message);
@@ -578,7 +604,7 @@ export class GameServer extends Server<Env> {
     this.extensionsUsed = 0;
     db.setMeta(sql, "extensionsUsed", 0);
 
-    if (phase === "ANSWER" || phase === "VOTE" || phase === "FINALE") {
+    if ((phase === "ANSWER" || phase === "VOTE" || phase === "FINALE") && this.settings.useTimer) {
       const secs =
         phase === "ANSWER" ? this.settings.answerSecs : phase === "VOTE" ? this.settings.voteSecs : this.settings.finaleSecs;
       this.phaseEndsAt = Date.now() + secs * 1000;
@@ -832,6 +858,7 @@ export class GameServer extends Server<Env> {
     if (this.phaseEndsAt === null || graceTarget < this.phaseEndsAt) {
       this.phaseEndsAt = graceTarget;
       db.setMeta(sql, "phaseEndsAt", this.phaseEndsAt);
+      db.setMeta(sql, "alarmPurpose", "phase");
       void this.ctx.storage.setAlarm(this.phaseEndsAt);
     }
   }
@@ -896,12 +923,23 @@ export class GameServer extends Server<Env> {
     const prompts = mergedPrompts(libraries);
     const used = new Set(db.listUsedPromptIds(sql));
     const remaining = prompts.filter((p) => !used.has(p.id)).length;
+    const connectedPlayerIds = new Set(
+      [...this.getConnections<ConnState>()]
+        .filter((c) => c.state && c.state.role === "player" && c.state.playerId)
+        .map((c) => c.state!.playerId!),
+    );
     return {
       libraryIds: this.libraryIds,
       libraryNames: libraries.map((l) => l.name),
       promptPreview: this.promptPreview ?? undefined,
       settings: this.settings,
       remainingPrompts: remaining,
+      players: db.listActivePlayers(sql).map((p) => ({
+        id: p.id,
+        nickname: p.nickname,
+        score: p.score,
+        connected: connectedPlayerIds.has(p.id),
+      })),
     };
   }
 
@@ -910,12 +948,23 @@ export class GameServer extends Server<Env> {
     if (!player) return undefined;
     const all = db.listLeaderboard(sql);
     const rankIdx = all.findIndex((p) => p.id === playerId);
+
+    let canVoteFinale = this.phase === "FINALE";
+    if (canVoteFinale && this.currentRoundId) {
+      const round = db.getRound(sql, this.currentRoundId);
+      const answer = db.getAnswerByPlayer(sql, this.currentRoundId, playerId);
+      // Finalists don't get to vote on their own finale.
+      if (round && answer && (answer.id === round.finalist_a || answer.id === round.finalist_b)) {
+        canVoteFinale = false;
+      }
+    }
+
     const me: State["me"] = {
       nickname: player.nickname,
       score: player.score,
       rank: rankIdx === -1 ? undefined : rankIdx + 1,
       canAnswer: this.phase === "ANSWER",
-      canVote: this.phase === "VOTE" || this.phase === "FINALE",
+      canVote: this.phase === "VOTE" || canVoteFinale,
     };
     if (this.phase === "ANSWER" && this.currentRoundId) {
       const answer = db.getAnswerByPlayer(sql, this.currentRoundId, playerId);
@@ -990,7 +1039,16 @@ export class GameServer extends Server<Env> {
     for (const connection of this.getConnections<ConnState>()) this.sendStateTo(connection);
   }
 
+  /** Coalesces bursts of progress updates (every answer/vote) into one send per ~250ms (SPEC §7.2). */
   private broadcastProgress() {
+    if (this.progressTimer !== null) return;
+    this.progressTimer = setTimeout(() => {
+      this.progressTimer = null;
+      this.sendProgressNow();
+    }, PROGRESS_COALESCE_MS);
+  }
+
+  private sendProgressNow() {
     if (!this.currentRoundId) return;
     const sql = this.sqlFn;
     const eligible = this.countConnectedPlayers();

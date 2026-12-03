@@ -621,6 +621,13 @@ button.tap-target[aria-pressed="true"] {
   color: var(--ink-soft);
 }
 
+.checkbox-row {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  cursor: pointer;
+}
+
 .stepper {
   display: inline-flex;
   align-items: center;
