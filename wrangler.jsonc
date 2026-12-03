@@ -29,7 +29,7 @@
     // domain, or deploy without an environment to use `*.workers.dev`.
     "production": {
       "routes": [
-        { "pattern": "groupwit.kretzmer.co.za", "custom_domain": true }
+        { "pattern": "witormiss.kretzmer.co.za", "custom_domain": true }
       ],
       "durable_objects": {
         "bindings": [

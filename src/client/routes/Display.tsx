@@ -22,6 +22,7 @@ export function Display() {
   return (
     <div className="page display-page">
       <div className="corner-cluster">
+        <img src="/icon.svg" className="brand-mark" alt="" width={40} height={40} />
         <span className="code">{code}</span>
         <QrCode url={joinUrl} size={72} />
       </div>

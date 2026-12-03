@@ -1,4 +1,4 @@
-# CLAUDE.md — Group Wit
+# CLAUDE.md — Wit Or Miss
 
 Quiplash-style writing-and-voting game for large remote groups (50–200 players) on Teams calls. Open source (MIT).
 

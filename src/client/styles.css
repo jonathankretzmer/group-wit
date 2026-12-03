@@ -1,5 +1,5 @@
 /*
-  Group Wit — "ticket board" system.
+  Wit Or Miss — "ticket board" system.
   Layout: left-aligned content column, header strip pinned top, controls
   grouped by purpose (not one flat row of buttons).
   Display: Bricolage Grotesque (prompts, codes, headings), IBM Plex Sans
@@ -197,6 +197,12 @@ a {
   background: var(--surface);
 }
 
+.corner-cluster img.brand-mark {
+  border: none;
+  background: none;
+  border-radius: 0;
+}
+
 .round-tag {
   font-family: var(--font-mono);
   font-size: 0.85rem;
@@ -208,6 +214,16 @@ a {
 }
 
 /* ---------- headline / taglines ---------- */
+
+.brand-row {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+}
+
+.brand-mark {
+  flex-shrink: 0;
+}
 
 .brand {
   font-size: 2.4rem;

@@ -1,4 +1,4 @@
-# Group Wit — Specification
+# Wit Or Miss — Specification
 
 **Status:** v0.1 draft, ready to implement
 **Licence:** MIT
@@ -8,7 +8,7 @@
 
 ## 1. Summary
 
-Group Wit is a Quiplash-style writing-and-voting game for **large groups (50–200 players)**, built for a remote audience on a video call (Microsoft Teams). Each player can play from a phone or a laptop browser.
+Wit Or Miss is a Quiplash-style writing-and-voting game for **large groups (50–200 players)**, built for a remote audience on a video call (Microsoft Teams). Each player can play from a phone or a laptop browser.
 
 It is played in **single rounds**, typically between sprint-review demos:
 
@@ -70,6 +70,7 @@ A round's timed phases take **about 70 seconds** with default timings (30 s / 30
 | D30 | The Display (shared screen) shows the leaderboard continuously, in a fixed sidebar, in every phase — not just LOBBY/RESULTS/ENDED as before | The group should be able to glance at standings at any time, not only in the gaps between rounds; the data was already recomputed on every score change (§7.2), only the client was hiding it |
 | D31 | A player's own leaderboard view widens from top 3 + own row to top 10 + own row, matching the Display's cutoff; when shown, their own row beneath also states how many players are ahead of them | Top 3 told most players nothing about their own standing in a 50-200 player game; top 10 is more often where they actually are, and the explicit count reads better than inferring it from a bare rank number |
 | D32 | A player's nickname, and a host's last-used libraries and settings, persist in `localStorage` independently of any one game code, with an explicit "reset to defaults" control in both the join form and the host setup form | Convenience for repeat play (a recurring sprint-review slot) without retyping a nickname or reselecting settings each time; the live game's own settings in its DO remain the only authoritative copy once a game exists — this is a prefill, not a second source of truth |
+| D33 | The game is rebranded "Wit Or Miss" (from "Group Wit"), deployed at `witormiss.kretzmer.co.za` (from `groupwit.kretzmer.co.za`); the repo, package name and Worker script name stay `group-wit` for now | Repo/package rename is deferred to a separate change (it touches CI, the self-host "Deploy to Cloudflare" button's repo URL, and risks orphaning the existing Worker if done carelessly); the brand name and the domain the public sees were the only parts asked for here |
 
 
 
@@ -279,7 +280,7 @@ Every `state` message includes `serverNow` (epoch ms) and `phaseEndsAt`. Clients
 ### 7.5 Location
 The DO is created near the first request (the host creating the game). `getServerByName(..., { locationHint })` can be set from the `LOCATION_HINT` env var (e.g. `afr`). Check in M0 which data centre the object actually lands in, and measure latency from Durban.
 
-**M0 result (2026-12-02):** deployed to `groupwit.kretzmer.co.za`; the edge request was served from Cloudflare's **JNB** (Johannesburg) colo (`cf-ray` suffix). A WSS round trip (connect + echo) from the build environment measured **~100ms**. Still needed: a real test from a corporate laptop/VPN and a phone on mobile data, both from Durban, per the milestone's actual done-criteria.
+**M0 result (2026-12-02):** deployed to `groupwit.kretzmer.co.za` (since renamed to `witormiss.kretzmer.co.za`, D33); the edge request was served from Cloudflare's **JNB** (Johannesburg) colo (`cf-ray` suffix). A WSS round trip (connect + echo) from the build environment measured **~100ms**. Still needed: a real test from a corporate laptop/VPN and a phone on mobile data, both from Durban, per the milestone's actual done-criteria.
 
 ---
 
@@ -503,6 +504,7 @@ type Settings = {
 
 - React + Vite + TypeScript; React Router for the four routes in §3.
 - One `useGame(code, role)` hook wraps `usePartySocket`, keeps the latest `state`, open `group.offer`, clock offset, connection status.
+- Brand mark: a dart-in-target SVG (`public/icon.svg`, transparent background), doubling as the favicon (`index.html`'s `<link rel="icon">`) and shown next to the "Wit Or Miss" wordmark on Home and in Display's corner cluster (D33).
 - **Display:** desktop-only, not optimised for mobile — a single scrollable page, laid out as a left 2/3 "current round" working area (prompt, progress, finale voting, round results) and a right 1/3 floating "game stats" sidebar (player/round counts, and the leaderboard, D30), sticky so it stays visible while the main area scrolls. Join code and a small QR code (`qrcode` npm) to `https://<host>/play/<CODE>` are always visible together in the corner, in every phase, not just LOBBY — a latecomer can join mid-game without waiting for the host to return to the lobby. Respects `prefers-reduced-motion`.
 - **Player:** mobile-first. Once submitted, an answer is shown locked ("✓ Submitted") with no way to edit or resubmit it (§5.1). A small "Pass" link lets a player opt out of answering instead (reversible by typing an answer before the deadline, which then locks it). Group voting is one big tap target per candidate (2 at the default `votingGroupSize`) plus a small "Skip". The nickname field prefills from a locally stored last-used nickname (D32). In LOBBY/RESULTS, also shows the top-10 leaderboard with the player's own row beneath it (and how many players are ahead) when they're outside the top 10 (D31). Shows "Reconnecting…" when the socket isn't open.
 - **Host:** console with a multi-select library picker, target round count, prompt preview + re-roll, start, advance, extend, cancel, settings (including `votingGroupSize`, `extraVoting`, `finaleDramaRound`), player list with kick, end game. "Open display window" button. The library/settings picker prefills from, and a "reset to defaults" clears, a locally stored last-used configuration (D32) — carried into the "Host a game" form on Home too. Keep the host token out of URLs.
@@ -535,7 +537,7 @@ type Settings = {
 ## 15. Operations
 
 - `wrangler.jsonc`: one Worker, `durable_objects.bindings: [{ name: "Game", class_name: "GameServer" }]` (the binding is named `Game`, not `GameServer`, so PartyServer's `/parties/<binding>/<name>` routing matches the `/parties/game/:code` path used in §7), `migrations: [{ tag: "v1", new_sqlite_classes: ["GameServer"] }]`, assets directory from the Vite build.
-- Deploy to a **custom domain** (some corporate filters block `*.workers.dev`). Dev/test domain: `groupwit.kretzmer.co.za`.
+- Deploy to a **custom domain** (some corporate filters block `*.workers.dev`). Dev/test domain: `witormiss.kretzmer.co.za`.
 - "Deploy to Cloudflare" button in the README for self-hosters.
 - **Cost:** the Workers Free plan is expected to be enough. A rough estimate is about 1,000 billable requests for a 10-round, 75-player session, against 100k/day. On the free plan, going over a limit errors out instead of billing.
 - Logging: `console.log` structured JSON for phase transitions and errors only. No answer text in logs.
@@ -597,7 +599,7 @@ Deferred out of M1, tracked for later milestones:
 - **Progress coalescing** (§7.2, D24): `broadcastProgress()` now debounces to one send per 250 ms per DO instead of firing on every single answer/vote.
 - **Reconnect UX**: Player, Host and Display all show a plain "Reconnecting…" line whenever `status !== "open"` and the connection isn't in a terminal close state — `partysocket` already auto-reconnects; this just surfaces that it's doing so.
 - **Expiry**: already fully implemented in M1 (`scheduleExpiry`/`onAlarm` purpose `"expiry"` → `ctx.storage.deleteAll()`); verified it's still intact, no changes needed.
-- **Load test** (`scripts/load-test.ts`, Node + `partysocket` + `ws`, no new runtime deps beyond `ws`): drives one DO through N rounds with up to 150 simulated players, measuring ack round-trip latency and phase-deadline misses. At 150 bots against **local dev** (`vite dev`'s in-process Workers runtime): the round completed correctly end to end with **0 errors and 0 phase-deadline misses**, but **p95 ack latency was ~2.4 s**, well over the §16 target of 300 ms. Joining 150 players serially is the bottleneck — each `join` still broadcasts full state to every connection (a pre-existing O(n²) cost from M1, not something this change introduced), and local dev's Durable Object SQLite shim is known to be markedly slower than the real edge. Correctness at 150 players is therefore verified; the latency criterion needs a re-run against the deployed `groupwit.kretzmer.co.za` origin (`pnpm run load-test -- --origin https://groupwit.kretzmer.co.za --bots 150 --rounds 3`) before M4's done-criteria can be called fully met, and the O(n²) join-broadcast is worth revisiting (e.g. coalescing join broadcasts the way D24 now coalesces progress) if production numbers are also poor. This session's sandbox has no network route to Cloudflare's API (`wrangler whoami` fails with `fetch failed`, the same restriction that blocked `npm`/`pnpm` registry access elsewhere in this session), so that deploy and re-run has to happen from an unrestricted machine — tracked as still open.
+- **Load test** (`scripts/load-test.ts`, Node + `partysocket` + `ws`, no new runtime deps beyond `ws`): drives one DO through N rounds with up to 150 simulated players, measuring ack round-trip latency and phase-deadline misses. At 150 bots against **local dev** (`vite dev`'s in-process Workers runtime): the round completed correctly end to end with **0 errors and 0 phase-deadline misses**, but **p95 ack latency was ~2.4 s**, well over the §16 target of 300 ms. Joining 150 players serially is the bottleneck — each `join` still broadcasts full state to every connection (a pre-existing O(n²) cost from M1, not something this change introduced), and local dev's Durable Object SQLite shim is known to be markedly slower than the real edge. Correctness at 150 players is therefore verified; the latency criterion needs a re-run against the deployed `witormiss.kretzmer.co.za` origin (`pnpm run load-test -- --origin https://witormiss.kretzmer.co.za --bots 150 --rounds 3`) before M4's done-criteria can be called fully met, and the O(n²) join-broadcast is worth revisiting (e.g. coalescing join broadcasts the way D24 now coalesces progress) if production numbers are also poor. This session's sandbox has no network route to Cloudflare's API (`wrangler whoami` fails with `fetch failed`, the same restriction that blocked `npm`/`pnpm` registry access elsewhere in this session), so that deploy and re-run has to happen from an unrestricted machine — tracked as still open.
 
 **M5 result (2026-12-02):** `.github/workflows/ci.yml` runs on every push/PR: typecheck, `scripts/validate-prompts.ts` (a small dependency-free JSON-Schema-subset interpreter for `prompts/library.schema.json`, plus a cross-file check that prompt IDs are globally unique per D20), both test suites, and the build. README gained a "Deploy to Cloudflare" button (`deploy.workers.cloudflare.com`) and a Development section listing the test/load-test/validate commands. Not done: **lint** — there is no linter installed in this repo (no network access in this session to add one), so CI currently covers typecheck/test/prompt-validation/build but not a lint step; and **screenshots** — this session's browser-automation tool could not reach `localhost` in its sandbox (the same gap noted in M2), so no screenshots were captured for the README. Both are open follow-ups for a human or a differently-sandboxed session.
 

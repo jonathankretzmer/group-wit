@@ -1,7 +1,7 @@
 {
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "library.schema.json",
-  "title": "Group Wit prompt library",
+  "title": "Wit Or Miss prompt library",
   "type": "object",
   "additionalProperties": false,
   "required": [
