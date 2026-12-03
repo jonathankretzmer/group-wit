@@ -21,17 +21,24 @@ export function Display() {
 
   return (
     <div className="page display-page">
-      <div className="corner-cluster">
-        <span className="code">{code}</span>
-        <QrCode url={joinUrl} size={72} />
-      </div>
+      <header className="display-header">
+        <div className="display-header-brand">
+          <img src="/icon.svg" className="brand-mark" alt="" width={44} height={44} />
+          <span className="display-header-title">Wit Or Miss</span>
+        </div>
+        <div className="display-header-join">
+          <span className="join-url">{joinUrl}</span>
+          <span className="code">{code}</span>
+          <QrCode url={joinUrl} size={64} />
+        </div>
+      </header>
 
       {status !== "open" && <p className="round-tag">Reconnecting…</p>}
 
       {phase === "ENDED" ? (
         <div className="display-hero">
           <h2>Final results</h2>
-          {state.leaderboard && <Leaderboard rows={state.leaderboard} />}
+          {state.leaderboard && state.leaderboard.length > 0 && <Leaderboard rows={state.leaderboard} />}
           <a className="btn-link" href="/">
             Back to home
           </a>
@@ -39,11 +46,13 @@ export function Display() {
       ) : (
         <div className="display-grid">
           <div className="display-main">
-            <Countdown endsAt={state.phaseEndsAt} now={serverNow} />
             {state.round && (
-              <span className="round-tag">
-                Round {state.round.number} of {state.totalRounds}
-              </span>
+              <>
+                <Countdown endsAt={state.phaseEndsAt} now={serverNow} />
+                <span className="round-tag">
+                  Round {state.round.number} of {state.totalRounds}
+                </span>
+              </>
             )}
             <CurrentRound phase={phase} joinUrl={joinUrl} playerCount={state.playerCount} state={state} progress={progress} />
           </div>
@@ -65,7 +74,11 @@ export function Display() {
             </div>
             <div className="panel">
               <p className="panel-title">Leaderboard</p>
-              {state.leaderboard ? <Leaderboard rows={state.leaderboard} /> : <p>No scores yet.</p>}
+              {state.leaderboard && state.leaderboard.length > 0 ? (
+                <Leaderboard rows={state.leaderboard} />
+              ) : (
+                <p>No scores yet — first round will set the board.</p>
+              )}
             </div>
           </aside>
         </div>
@@ -89,9 +102,17 @@ function CurrentRound({
 }) {
   if (phase === "LOBBY") {
     return (
-      <div className="display-hero">
-        <span className="join-url">{joinUrl}</span>
-        <p>{playerCount} players joined</p>
+      <div className="display-hero display-hero-lobby">
+        <span className="pulse-dot" aria-hidden="true" />
+        <p className="eyebrow">Get ready</p>
+        <h2>Waiting for players to join…</h2>
+        <div className="qr-card">
+          <QrCode url={joinUrl} size={180} />
+          <span className="join-url">{joinUrl}</span>
+        </div>
+        <p className="lobby-count">
+          {playerCount} {playerCount === 1 ? "player" : "players"} joined
+        </p>
       </div>
     );
   }
@@ -143,7 +164,12 @@ function CurrentRound({
     return <ResultsDisplay prompt={state.round.prompt} results={state.round.results} />;
   }
 
-  return null;
+  return (
+    <div className="display-hero">
+      <span className="pulse-dot" aria-hidden="true" />
+      <p>Getting the next round ready…</p>
+    </div>
+  );
 }
 
 function Leaderboard({ rows }: { rows: LeaderRow[] }) {

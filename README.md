@@ -1,4 +1,4 @@
-# Group Wit
+# Wit Or Miss
 
 [![CI](https://github.com/jonathankretzmer/group-wit/actions/workflows/ci.yml/badge.svg)](https://github.com/jonathankretzmer/group-wit/actions/workflows/ci.yml)
 
@@ -21,7 +21,7 @@ Before deploying (see M0 in `docs/SPEC.md`), you need:
 2. **Workers & Durable Objects enabled** on that account. This project uses SQLite-backed Durable Objects (`new_sqlite_classes`) — check the dashboard (Workers & Pages → Durable Objects) for whether your plan supports this; it has changed over time, and you may be prompted to upgrade to the Workers Paid plan ($5/mo).
 3. **A domain managed by Cloudflare** (zone added, nameservers pointed at Cloudflare), so the Worker can be bound to a custom domain instead of `*.workers.dev` — some corporate network filters block `*.workers.dev`, and PartyServer is WebSocket-only with no fallback (D14), so this isn't optional for real use.
    - The domain lives in a named Wrangler **environment** in `wrangler.jsonc` (`env.production.routes`), not at the config's root, so a plain `pnpm run deploy -- --env production`... see below never ships to the wrong domain by accident.
-   - This project's own dev/test deploy uses **`groupwit.kretzmer.co.za`** (the `production` environment). Self-hosters: add your own `env.<name>.routes` block, or deploy without `--env` to land on `*.workers.dev`.
+   - This project's own dev/test deploy uses **`witormiss.kretzmer.co.za`** (the `production` environment). Self-hosters: add your own `env.<name>.routes` block, or deploy without `--env` to land on `*.workers.dev`.
 4. `wrangler` CLI installed and authenticated (`npx wrangler login`, or a scoped API token for CI/CD).
 
 This list is kept up to date here as setup requirements change — check it again before each deploy.

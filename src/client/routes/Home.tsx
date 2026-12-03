@@ -94,9 +94,12 @@ export function Home() {
 
   return (
     <div className="page page-wide">
-      <div>
-        <h1 className="brand">Group Wit</h1>
-        <p className="tagline">Write the funniest answer, vote on everyone else's, see who's funniest.</p>
+      <div className="brand-row">
+        <img src="/icon.svg" className="brand-mark" alt="" width={56} height={56} />
+        <div>
+          <h1 className="brand">Wit Or Miss</h1>
+          <p className="tagline">Write the funniest answer, vote on everyone else's, see who's funniest.</p>
+        </div>
       </div>
 
       <div className="home-grid">
