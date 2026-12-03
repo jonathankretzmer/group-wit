@@ -62,6 +62,7 @@ A round's timed phases take **about 70 seconds** with default timings (30 s / 30
 | D22 | Display's join code and QR code live together in a fixed corner and stay visible in every phase, not just LOBBY | Lets latecomers join mid-game by scanning, without the host having to return to LOBBY |
 | D23 | Rate limiting is an in-memory per-connection token bucket (20 burst, refilling at 5/s), not persisted | It's a soft abuse guard, not game state (D4); losing a bucket on hibernation just means a fresh allowance, which is an acceptable, self-correcting failure mode |
 | D24 | Progress broadcasts (§7.2) are coalesced with a single in-memory 250 ms debounce timer per DO, not a persisted schedule | Same reasoning as D23: at most one broadcast is lost per hibernation, and the next answer/vote re-triggers it |
+| D25 | `settings.useTimer` (default true) lets the host turn off the ANSWER/VOTE/FINALE countdown entirely; untimed phases never schedule a "phase" alarm and fall back to the same expiry-alarm path LOBBY/RESULTS already use | Some groups want to read every answer aloud before moving on; `host.advance` already existed as the manual escape hatch, so this just stops the automatic one from firing |
 
 
 
@@ -463,6 +464,7 @@ Shipped libraries: `it-classics` (60 prompts), `sprint-life` (40 prompts), `hogw
 
 ```ts
 type Settings = {
+  useTimer: boolean;       // true — when false, ANSWER/VOTE/FINALE never auto-advance; the host must click Advance
   answerSecs: number;      // 30   (20–180)
   voteSecs: number;        // 30   (15–120)
   finaleSecs: number;      // 10   (10–60)

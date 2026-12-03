@@ -6,6 +6,7 @@ export type Phase = z.infer<typeof PhaseSchema>;
 export type Role = "host" | "display" | "player";
 
 export const SettingsSchema = z.object({
+  useTimer: z.boolean().default(true),
   answerSecs: z.number().int().min(20).max(180).default(30),
   voteSecs: z.number().int().min(15).max(120).default(30),
   finaleSecs: z.number().int().min(10).max(60).default(10),

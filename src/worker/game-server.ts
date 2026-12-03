@@ -604,7 +604,7 @@ export class GameServer extends Server<Env> {
     this.extensionsUsed = 0;
     db.setMeta(sql, "extensionsUsed", 0);
 
-    if (phase === "ANSWER" || phase === "VOTE" || phase === "FINALE") {
+    if ((phase === "ANSWER" || phase === "VOTE" || phase === "FINALE") && this.settings.useTimer) {
       const secs =
         phase === "ANSWER" ? this.settings.answerSecs : phase === "VOTE" ? this.settings.voteSecs : this.settings.finaleSecs;
       this.phaseEndsAt = Date.now() + secs * 1000;
@@ -858,6 +858,7 @@ export class GameServer extends Server<Env> {
     if (this.phaseEndsAt === null || graceTarget < this.phaseEndsAt) {
       this.phaseEndsAt = graceTarget;
       db.setMeta(sql, "phaseEndsAt", this.phaseEndsAt);
+      db.setMeta(sql, "alarmPurpose", "phase");
       void this.ctx.storage.setAlarm(this.phaseEndsAt);
     }
   }
@@ -947,12 +948,23 @@ export class GameServer extends Server<Env> {
     if (!player) return undefined;
     const all = db.listLeaderboard(sql);
     const rankIdx = all.findIndex((p) => p.id === playerId);
+
+    let canVoteFinale = this.phase === "FINALE";
+    if (canVoteFinale && this.currentRoundId) {
+      const round = db.getRound(sql, this.currentRoundId);
+      const answer = db.getAnswerByPlayer(sql, this.currentRoundId, playerId);
+      // Finalists don't get to vote on their own finale.
+      if (round && answer && (answer.id === round.finalist_a || answer.id === round.finalist_b)) {
+        canVoteFinale = false;
+      }
+    }
+
     const me: State["me"] = {
       nickname: player.nickname,
       score: player.score,
       rank: rankIdx === -1 ? undefined : rankIdx + 1,
       canAnswer: this.phase === "ANSWER",
-      canVote: this.phase === "VOTE" || this.phase === "FINALE",
+      canVote: this.phase === "VOTE" || canVoteFinale,
     };
     if (this.phase === "ANSWER" && this.currentRoundId) {
       const answer = db.getAnswerByPlayer(sql, this.currentRoundId, playerId);

@@ -160,7 +160,16 @@ describe("GameServer: full round over simulated sockets", () => {
     const finalistTexts = [finalists.finalists!.a.text, finalists.finalists!.b.text].sort();
     expect(finalistTexts).toEqual(["Answer1", "Answer2"]);
 
-    // Only Carol (author of Answer3, not a finalist) can vote in the finale.
+    // Only Carol (author of Answer3, not a finalist) can vote in the finale —
+    // the two finalists' own `me.canVote` must be false, so their clients
+    // never show them a vote they'd just get rejected for.
+    const p1Finale = await p1.waitFor((m) => isState(m, "FINALE"));
+    const p2Finale = await p2.waitFor((m) => isState(m, "FINALE"));
+    const p3Finale = await p3.waitFor((m) => isState(m, "FINALE"));
+    expect((p1Finale.me as { canVote?: boolean }).canVote).toBe(false);
+    expect((p2Finale.me as { canVote?: boolean }).canVote).toBe(false);
+    expect((p3Finale.me as { canVote?: boolean }).canVote).toBe(true);
+
     const aIsAnswer1 = finalists.finalists!.a.text === "Answer1";
     p3.send({ type: "finale.vote", roundId, choice: aIsAnswer1 ? "a" : "b" });
 
@@ -277,6 +286,30 @@ describe("GameServer: full round over simulated sockets", () => {
     const err = await host.waitFor((m) => m.type === "error");
     expect(err.code).toBe("no_rounds_left");
   });
+
+  it("useTimer: false skips the auto-advance deadline but still early-advances once everyone answers", async () => {
+    const code = newCode();
+    await initGame(code, "secret", { settings: { useTimer: false } });
+    const host = await connect(code, "role=host&token=secret");
+    const p1 = await connect(code, "role=player&_pk=p1");
+    const p2 = await connect(code, "role=player&_pk=p2");
+    p1.send({ type: "join", nickname: "Alice" });
+    p2.send({ type: "join", nickname: "Bob" });
+    await host.waitFor((m) => m.type === "state" && (m as { playerCount?: number }).playerCount === 2);
+
+    host.send({ type: "host.startRound" });
+    const answerState = await p1.waitFor((m) => isState(m, "ANSWER"));
+    expect(answerState.phaseEndsAt).toBeUndefined();
+    const roundId = (answerState.round as { id: string }).id;
+
+    p1.send({ type: "answer", roundId, text: "Answer1" });
+    p2.send({ type: "answer", roundId, text: "Answer2" });
+
+    // No host.advance here: with the timer off, the only alarm that can fire
+    // is the early-advance grace window once both players have answered.
+    // (Exactly 2 answers skips VOTE and goes straight to FINALE.)
+    await host.waitFor((m) => isState(m, "FINALE"), 6000);
+  }, 8000);
 
   it("host.setLibraries and host.settings update the host's view in LOBBY", async () => {
     const code = newCode();
