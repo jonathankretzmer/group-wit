@@ -1,11 +1,14 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useNavigate } from "react-router";
 import { clearHostDefaults, getHostDefaults, setHostDefaults, setHostToken } from "../idStore";
+import { DEFAULT_SETTINGS } from "../../shared/protocol";
 
 type LibraryMeta = { id: string; name: string; description: string; promptCount: number };
 
 const MIN_ROUNDS = 1;
 const MAX_ROUNDS = 50;
+const MIN_VOTING_OPTIONS = 2;
+const MAX_VOTING_OPTIONS = 8;
 const DEFAULT_ROUNDS = 15;
 
 export function Home() {
@@ -14,6 +17,10 @@ export function Home() {
   const [libraries, setLibraries] = useState<LibraryMeta[]>([]);
   const [libraryIds, setLibraryIds] = useState<string[]>([]);
   const [numRounds, setNumRounds] = useState(DEFAULT_ROUNDS);
+  const [useTimer, setUseTimer] = useState(DEFAULT_SETTINGS.useTimer);
+  const [votingGroupSize, setVotingGroupSize] = useState(DEFAULT_SETTINGS.votingGroupSize);
+  const [extraVoting, setExtraVoting] = useState(DEFAULT_SETTINGS.extraVoting);
+  const [finaleDramaRound, setFinaleDramaRound] = useState(DEFAULT_SETTINGS.finaleDramaRound);
   const [creating, setCreating] = useState(false);
   const [createError, setCreateError] = useState<string | null>(null);
 
@@ -27,7 +34,12 @@ export function Home() {
     const defaults = getHostDefaults();
     if (!defaults) return;
     setLibraryIds(defaults.libraryIds);
-    if (typeof defaults.settings.numRounds === "number") setNumRounds(defaults.settings.numRounds);
+    const s = defaults.settings;
+    if (typeof s.numRounds === "number") setNumRounds(s.numRounds);
+    if (typeof s.useTimer === "boolean") setUseTimer(s.useTimer);
+    if (typeof s.votingGroupSize === "number") setVotingGroupSize(s.votingGroupSize);
+    if (typeof s.extraVoting === "boolean") setExtraVoting(s.extraVoting);
+    if (typeof s.finaleDramaRound === "boolean") setFinaleDramaRound(s.finaleDramaRound);
   }, []);
 
   function toggleLibrary(id: string) {
@@ -38,10 +50,18 @@ export function Home() {
     setNumRounds(Math.min(MAX_ROUNDS, Math.max(MIN_ROUNDS, n)));
   }
 
+  function setVotingOptions(n: number) {
+    setVotingGroupSize(Math.min(MAX_VOTING_OPTIONS, Math.max(MIN_VOTING_OPTIONS, n)));
+  }
+
   function resetDefaults() {
     clearHostDefaults();
     setLibraryIds([]);
     setNumRounds(DEFAULT_ROUNDS);
+    setUseTimer(DEFAULT_SETTINGS.useTimer);
+    setVotingGroupSize(DEFAULT_SETTINGS.votingGroupSize);
+    setExtraVoting(DEFAULT_SETTINGS.extraVoting);
+    setFinaleDramaRound(DEFAULT_SETTINGS.finaleDramaRound);
   }
 
   function handleJoin(e: FormEvent) {
@@ -54,8 +74,7 @@ export function Home() {
     setCreating(true);
     setCreateError(null);
     try {
-      const storedSettings = getHostDefaults()?.settings ?? {};
-      const settings = { ...storedSettings, numRounds };
+      const settings = { numRounds, useTimer, votingGroupSize, extraVoting, finaleDramaRound };
       const res = await fetch("/api/games", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -140,6 +159,51 @@ export function Home() {
                 +
               </button>
             </div>
+          </div>
+
+          <div className="field">
+            <label className="checkbox-row">
+              <input type="checkbox" checked={useTimer} onChange={(e) => setUseTimer(e.target.checked)} />
+              Use a timer for answer/vote/finale phases
+            </label>
+          </div>
+
+          <div className="field">
+            <label htmlFor="voting-options">Number of Voting Options</label>
+            <div className="stepper">
+              <button type="button" onClick={() => setVotingOptions(votingGroupSize - 1)} aria-label="Fewer voting options">
+                −
+              </button>
+              <input
+                id="voting-options"
+                type="number"
+                min={MIN_VOTING_OPTIONS}
+                max={MAX_VOTING_OPTIONS}
+                value={votingGroupSize}
+                onChange={(e) => setVotingOptions(Number(e.target.value) || MIN_VOTING_OPTIONS)}
+              />
+              <button type="button" onClick={() => setVotingOptions(votingGroupSize + 1)} aria-label="More voting options">
+                +
+              </button>
+            </div>
+          </div>
+
+          <div className="field">
+            <label className="checkbox-row">
+              <input type="checkbox" checked={extraVoting} onChange={(e) => setExtraVoting(e.target.checked)} />
+              Extra Voting — show each player more than one voting set
+            </label>
+          </div>
+
+          <div className="field">
+            <label className="checkbox-row">
+              <input
+                type="checkbox"
+                checked={finaleDramaRound}
+                onChange={(e) => setFinaleDramaRound(e.target.checked)}
+              />
+              Finale Drama Round! — vote again on the top answers on the shared screen
+            </label>
           </div>
 
           <div className="control-group">
