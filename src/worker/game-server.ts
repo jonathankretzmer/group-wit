@@ -7,7 +7,7 @@ import {
   type ClientMessage,
   type ErrorCode,
   type LeaderRow,
-  type PairOffer,
+  type GroupOffer,
   type Phase,
   type PlayerRoundSummary,
   type Progress,
@@ -19,7 +19,7 @@ import {
   type State,
 } from "../shared/protocol";
 import * as db from "./db";
-import { createPairingState, nextPair, pairCap, pairKey, type PairingState } from "../shared/pairing";
+import { createVotingState, groupCap, groupKey, nextGroup, type VotingState } from "../shared/pairing";
 import {
   qualifyingScore,
   rankAnswers,
@@ -73,8 +73,8 @@ export class GameServer extends Server<Env> {
   private promptPreview: { id: string; text: string } | null = null;
   private lastResults: RoundResults | null = null;
   private lastRoundSummaries: Map<string, PlayerRoundSummary> = new Map();
-  private pairingState: PairingState | null = null;
-  private seenPairs: Map<string, Set<string>> = new Map();
+  private votingState: VotingState | null = null;
+  private seenGroups: Map<string, Set<string>> = new Map();
   private rateBuckets: Map<string, { tokens: number; last: number }> = new Map();
   private progressTimer: ReturnType<typeof setTimeout> | null = null;
 
@@ -106,17 +106,19 @@ export class GameServer extends Server<Env> {
       Object.entries(db.getMetaJSON<Record<string, PlayerRoundSummary>>(sql, "lastRoundSummaries") ?? {}),
     );
 
-    this.pairingState = null;
-    this.seenPairs = new Map();
+    this.votingState = null;
+    this.seenGroups = new Map();
     if (this.phase === "VOTE" && this.currentRoundId) {
       const answers = db.listAnswers(sql, this.currentRoundId);
-      this.pairingState = createPairingState(answers.map((a) => ({ id: a.id, authorId: a.player_id })));
-      for (const p of db.listPairsForRound(sql, this.currentRoundId)) {
-        this.pairingState.exposure.set(p.answer_l, (this.pairingState.exposure.get(p.answer_l) ?? 0) + 1);
-        this.pairingState.exposure.set(p.answer_r, (this.pairingState.exposure.get(p.answer_r) ?? 0) + 1);
-        const seen = this.seenPairs.get(p.voter_id) ?? new Set<string>();
-        seen.add(pairKey(p.answer_l, p.answer_r));
-        this.seenPairs.set(p.voter_id, seen);
+      this.votingState = createVotingState(answers.map((a) => ({ id: a.id, authorId: a.player_id })));
+      for (const g of db.listVoteGroupsForRound(sql, this.currentRoundId)) {
+        const members = db.groupAnswerIds(g);
+        for (const id of members) {
+          this.votingState.exposure.set(id, (this.votingState.exposure.get(id) ?? 0) + 1);
+        }
+        const seen = this.seenGroups.get(g.voter_id) ?? new Set<string>();
+        seen.add(groupKey(members));
+        this.seenGroups.set(g.voter_id, seen);
       }
     }
   }
@@ -212,7 +214,7 @@ export class GameServer extends Server<Env> {
           : undefined,
     });
     this.sendStateTo(connection);
-    if (state.role === "player" && this.phase === "VOTE") this.offerNextPair(connection);
+    if (state.role === "player" && this.phase === "VOTE") this.offerNextGroup(connection);
   }
 
   async onClose(connection: Connection) {
@@ -302,8 +304,8 @@ export class GameServer extends Server<Env> {
         return this.handleAnswer(connection, state, msg);
       case "answer.pass":
         return this.handlePass(connection, state, msg);
-      case "pair.vote":
-        return this.handlePairVote(connection, state, msg);
+      case "group.vote":
+        return this.handleGroupVote(connection, state, msg);
       case "finale.vote":
         return this.handleFinaleVote(state, msg);
       case "host.setLibraries":
@@ -399,37 +401,43 @@ export class GameServer extends Server<Env> {
     this.sendStateTo(connection);
   }
 
-  private handlePairVote(connection: Connection, state: ConnState, msg: { pairId: string; choice: "l" | "r" | "skip" }) {
+  private handleGroupVote(connection: Connection, state: ConnState, msg: { groupId: string; choice: string }) {
     if (state.role !== "player" || !state.playerId) throw new GameError("forbidden", "Players only");
     if (this.phase !== "VOTE") throw new GameError("wrong_phase", "Not in the vote phase");
     const sql = this.sqlFn;
-    const pair = db.getPair(sql, msg.pairId);
-    if (!pair || pair.voter_id !== state.playerId || pair.round_id !== this.currentRoundId) {
-      throw new GameError("unknown_pair", "Unknown or stale pair");
+    const group = db.getVoteGroup(sql, msg.groupId);
+    if (!group || group.voter_id !== state.playerId || group.round_id !== this.currentRoundId) {
+      throw new GameError("unknown_group", "Unknown or stale group");
     }
-    if (pair.choice === null) {
-      db.votePair(sql, pair.id, msg.choice, Date.now());
-      if (msg.choice === "l") db.incrementAnswerWins(sql, pair.answer_l);
-      if (msg.choice === "r") db.incrementAnswerWins(sql, pair.answer_r);
+    if (group.choice === null) {
+      const members = db.groupAnswerIds(group);
+      if (msg.choice !== "skip" && !members.includes(msg.choice)) {
+        throw new GameError("unknown_group", "Choice isn't in this group");
+      }
+      db.voteGroup(sql, group.id, msg.choice, Date.now());
       if (msg.choice !== "skip") {
-        db.incrementAnswerComparisons(sql, pair.answer_l);
-        db.incrementAnswerComparisons(sql, pair.answer_r);
+        db.incrementAnswerWins(sql, msg.choice);
+        for (const id of members) db.incrementAnswerComparisons(sql, id);
       }
       this.touchActivity();
       this.broadcastProgress();
     }
-    this.offerNextPair(connection);
+    this.offerNextGroup(connection);
     this.maybeEarlyAdvance();
   }
 
-  private handleFinaleVote(state: ConnState, msg: { roundId: string; choice: "a" | "b" }) {
+  private handleFinaleVote(state: ConnState, msg: { roundId: string; choice: string }) {
     if (state.role !== "player" || !state.playerId) throw new GameError("forbidden", "Players only");
     if (this.phase !== "FINALE") throw new GameError("wrong_phase", "Not in the finale");
     if (msg.roundId !== this.currentRoundId) throw new GameError("wrong_phase", "Stale round");
     const sql = this.sqlFn;
     const round = db.getRound(sql, msg.roundId)!;
+    const finalistIds = db.getRoundFinalists(round);
+    if (!finalistIds.includes(msg.choice)) {
+      throw new GameError("unknown_group", "Choice isn't a current finalist");
+    }
     const answer = db.getAnswerByPlayer(sql, msg.roundId, state.playerId);
-    if (answer && (answer.id === round.finalist_a || answer.id === round.finalist_b)) {
+    if (answer && finalistIds.includes(answer.id)) {
       throw new GameError("not_eligible", "Finalists can't vote in their own finale");
     }
     db.upsertFinaleVote(sql, msg.roundId, state.playerId, msg.choice, Date.now());
@@ -512,8 +520,8 @@ export class GameServer extends Server<Env> {
     db.setMeta(sql, "lastResults", null);
     this.lastRoundSummaries = new Map();
     db.setMeta(sql, "lastRoundSummaries", {});
-    this.pairingState = null;
-    this.seenPairs = new Map();
+    this.votingState = null;
+    this.seenGroups = new Map();
     this.setPhase("ANSWER");
   }
 
@@ -554,8 +562,8 @@ export class GameServer extends Server<Env> {
     }
     this.currentRoundId = null;
     db.setMeta(sql, "currentRoundId", null);
-    this.pairingState = null;
-    this.seenPairs = new Map();
+    this.votingState = null;
+    this.seenGroups = new Map();
     this.touchActivity();
     this.setPhase("LOBBY");
   }
@@ -618,7 +626,7 @@ export class GameServer extends Server<Env> {
     }
 
     this.broadcastState();
-    if (phase === "VOTE") this.offerPairsToAllVoters();
+    if (phase === "VOTE") this.offerGroupsToAllVoters();
   }
 
   private expiryAt(): number {
@@ -651,12 +659,13 @@ export class GameServer extends Server<Env> {
       return;
     }
     if (answers.length === 2) {
-      db.setRoundFinalists(sql, roundId, answers[0].id, answers[1].id);
-      this.setPhase("FINALE");
+      db.setRoundFinalists(sql, roundId, [answers[0].id, answers[1].id]);
+      if (this.settings.finaleDramaRound) this.setPhase("FINALE");
+      else this.finishRound();
       return;
     }
-    this.pairingState = createPairingState(answers.map((a) => ({ id: a.id, authorId: a.player_id })));
-    this.seenPairs = new Map();
+    this.votingState = createVotingState(answers.map((a) => ({ id: a.id, authorId: a.player_id })));
+    this.seenGroups = new Map();
     this.setPhase("VOTE");
   }
 
@@ -669,14 +678,20 @@ export class GameServer extends Server<Env> {
       answers.map((a) => ({ id: a.id, authorId: a.player_id, wins: a.wins, comparisons: a.comparisons, submittedAt: a.submitted_at })),
       roundId,
     );
-    db.setRoundFinalists(sql, roundId, ranked[0].id, ranked[1].id);
-    this.setPhase("FINALE");
+    const finalistIds = ranked.slice(0, Math.min(this.settings.votingGroupSize, ranked.length)).map((a) => a.id);
+    db.setRoundFinalists(sql, roundId, finalistIds);
+    if (this.settings.finaleDramaRound) this.setPhase("FINALE");
+    else this.finishRound();
   }
 
   private finishRound() {
     const sql = this.sqlFn;
     const roundId = this.currentRoundId;
     if (!roundId) return;
+    // A finale actually ran iff we're still in FINALE when this is called
+    // (finishVotePhase/finishAnswerPhase call straight through to here,
+    // without ever entering FINALE, when finaleDramaRound is off — D27).
+    const ranFinale = this.phase === "FINALE";
     const round = db.getRound(sql, roundId)!;
     const answers = db.listAnswers(sql, roundId);
     const n = answers.length;
@@ -690,18 +705,17 @@ export class GameServer extends Server<Env> {
       submittedAt: a.submitted_at,
     }));
 
-    const finalistIds: [string, string] | undefined =
-      round.finalist_a && round.finalist_b ? [round.finalist_a, round.finalist_b] : undefined;
-    const finaleVotes = finalistIds ? db.countFinaleVotes(sql, roundId) : undefined;
+    const finalistIds = db.getRoundFinalists(round);
+    const finaleVotes = finalistIds.length > 0 ? db.countFinaleVotes(sql, roundId) : undefined;
     const votesCastByVoter = n >= 3 ? db.countNonSkipVotesByVoter(sql, roundId) : {};
 
     const result = scoreRound({
       roundSeed: roundId,
       answers: roundAnswers,
-      finalistIds,
+      finalistIds: finalistIds.length > 0 ? finalistIds : undefined,
       finaleVotes,
       votesCastByVoter,
-      pairsPerVoter: this.settings.pairsPerVoter,
+      groupsPerVoter: this.settings.groupsPerVoter,
     });
 
     const breakdowns = new Map<string, Record<string, number>>();
@@ -717,8 +731,7 @@ export class GameServer extends Server<Env> {
     db.completeRound(sql, roundId, {
       endedAt: Date.now(),
       status: n === 0 ? "void" : "complete",
-      finalistA: round.finalist_a ?? undefined,
-      finalistB: round.finalist_b ?? undefined,
+      finalistIds: finalistIds.length > 0 ? finalistIds : undefined,
       winnerIds: result.winnerPlayerIds,
     });
 
@@ -741,10 +754,8 @@ export class GameServer extends Server<Env> {
           ? { walkover: true, winnerIds: result.winnerPlayerIds }
           : {
               winnerIds: result.winnerPlayerIds,
-              finaleVoteSplit: finaleVotes,
-              finalists: finalistIds
-                ? { a: toResultAnswer(finalistIds[0]), b: toResultAnswer(finalistIds[1]) }
-                : undefined,
+              finaleVoteSplit: ranFinale ? finaleVotes : undefined,
+              finalists: finalistIds.length > 0 ? finalistIds.map(toResultAnswer) : undefined,
               topAnswers: rankAnswers(roundAnswers, roundId)
                 .slice(0, 5)
                 .map((ra) => toResultAnswer(ra.id)),
@@ -771,57 +782,62 @@ export class GameServer extends Server<Env> {
     this.setPhase("RESULTS");
   }
 
-  // --- pairwise voting -----------------------------------------------------
+  // --- group voting -----------------------------------------------------
 
-  private offerPairsToAllVoters() {
-    for (const c of this.getConnections<ConnState>("player")) this.offerNextPair(c);
+  private offerGroupsToAllVoters() {
+    for (const c of this.getConnections<ConnState>("player")) this.offerNextGroup(c);
   }
 
-  private offerNextPair(connection: Connection) {
+  private offerNextGroup(connection: Connection) {
     const st = connection.state as ConnState | null;
-    if (this.phase !== "VOTE" || !this.currentRoundId || !this.pairingState || !st?.playerId) return;
+    if (this.phase !== "VOTE" || !this.currentRoundId || !this.votingState || !st?.playerId) return;
     const sql = this.sqlFn;
     const roundId = this.currentRoundId;
     const voterId = st.playerId;
 
-    const open = db.getOpenPair(sql, roundId, voterId);
+    const open = db.getOpenVoteGroup(sql, roundId, voterId);
     if (open) {
-      this.send(connection, this.toPairOffer(open, sql));
+      this.send(connection, this.toGroupOffer(open, sql));
       return;
     }
 
     const answers = db.listAnswers(sql, roundId);
-    const seen = this.seenPairs.get(voterId) ?? new Set<string>();
-    const next = nextPair(
+    const seen = this.seenGroups.get(voterId) ?? new Set<string>();
+    const next = nextGroup(
       answers.map((a) => ({ id: a.id, authorId: a.player_id })),
       voterId,
       seen,
-      this.pairingState,
-      this.settings.pairsPerVoter,
+      this.votingState,
+      {
+        groupSize: this.settings.votingGroupSize,
+        groupsPerVoter: this.settings.groupsPerVoter,
+        extraVoting: this.settings.extraVoting,
+      },
     );
     if (!next) {
-      this.send(connection, { type: "pair.done" });
+      this.send(connection, { type: "group.done" });
       return;
     }
-    const pairId = crypto.randomUUID();
-    db.insertPair(sql, { id: pairId, roundId, voterId, answerL: next.left, answerR: next.right, shownAt: Date.now() });
-    seen.add(pairKey(next.left, next.right));
-    this.seenPairs.set(voterId, seen);
-    this.send(connection, this.toPairOffer(db.getPair(sql, pairId)!, sql));
+    const groupId = crypto.randomUUID();
+    db.insertVoteGroup(sql, { id: groupId, roundId, voterId, answerIds: next, shownAt: Date.now() });
+    seen.add(groupKey(next));
+    this.seenGroups.set(voterId, seen);
+    this.send(connection, this.toGroupOffer(db.getVoteGroup(sql, groupId)!, sql));
   }
 
-  private toPairOffer(row: db.PairRow, sql: db.SqlFn): PairOffer {
-    const left = db.getAnswerById(sql, row.answer_l)!;
-    const right = db.getAnswerById(sql, row.answer_r)!;
-    const seenCount = this.seenPairs.get(row.voter_id)?.size ?? 0;
+  private toGroupOffer(row: db.VoteGroupRow, sql: db.SqlFn): GroupOffer {
+    const candidates = db.groupAnswerIds(row).map((id) => {
+      const a = db.getAnswerById(sql, id)!;
+      return { id: a.id, text: a.text };
+    });
+    const seenCount = this.seenGroups.get(row.voter_id)?.size ?? 0;
     const eligibleCount = db.listAnswers(sql, row.round_id).filter((a) => a.player_id !== row.voter_id).length;
     return {
-      type: "pair.offer",
-      pairId: row.id,
-      left: { id: left.id, text: left.text },
-      right: { id: right.id, text: right.text },
+      type: "group.offer",
+      groupId: row.id,
+      candidates,
       index: seenCount,
-      cap: pairCap(eligibleCount, this.settings.pairsPerVoter),
+      cap: groupCap(eligibleCount, this.settings.groupsPerVoter, this.settings.votingGroupSize, this.settings.extraVoting),
     };
   }
 
@@ -866,19 +882,19 @@ export class GameServer extends Server<Env> {
   private maybeEarlyAdvanceVote() {
     const sql = this.sqlFn;
     const roundId = this.currentRoundId;
-    if (!roundId || !this.pairingState) return;
+    if (!roundId || !this.votingState) return;
     const connected = this.connectedPlayerIds();
     if (connected.size === 0) return;
     const answers = db.listAnswers(sql, roundId);
     for (const voterId of connected) {
       const eligibleCount = answers.filter((a) => a.player_id !== voterId).length;
-      const cap = pairCap(eligibleCount, this.settings.pairsPerVoter);
-      const seenCount = this.seenPairs.get(voterId)?.size ?? 0;
-      // "Shown" their cap-th pair isn't "done" until they've also voted on it
-      // (no pair left open) — otherwise the voter who just got their last
-      // offer looks finished before they've actually cast that vote.
-      const hasOpenPair = db.getOpenPair(sql, roundId, voterId) !== undefined;
-      if (hasOpenPair || seenCount < cap) return;
+      const cap = groupCap(eligibleCount, this.settings.groupsPerVoter, this.settings.votingGroupSize, this.settings.extraVoting);
+      const seenCount = this.seenGroups.get(voterId)?.size ?? 0;
+      // "Shown" their cap-th group isn't "done" until they've also voted on
+      // it (no group left open) — otherwise the voter who just got their
+      // last offer looks finished before they've actually cast that vote.
+      const hasOpenGroup = db.getOpenVoteGroup(sql, roundId, voterId) !== undefined;
+      if (hasOpenGroup || seenCount < cap) return;
     }
     this.finishVotePhase();
   }
@@ -888,9 +904,10 @@ export class GameServer extends Server<Env> {
     const roundId = this.currentRoundId;
     if (!roundId) return;
     const round = db.getRound(sql, roundId)!;
+    const finalistIds = db.getRoundFinalists(round);
     const eligible = [...this.connectedPlayerIds()].filter((id) => {
       const answer = db.getAnswerByPlayer(sql, roundId, id);
-      return !(answer && (answer.id === round.finalist_a || answer.id === round.finalist_b));
+      return !(answer && finalistIds.includes(answer.id));
     });
     if (eligible.length === 0) return;
     if (eligible.every((id) => db.hasFinaleVoted(sql, roundId, id))) this.finishRound();
@@ -911,11 +928,11 @@ export class GameServer extends Server<Env> {
       roundsWon: p.rounds_won,
       rank: i + 1,
     });
-    if (mode === "top") return all.slice(0, 10).map(toRow);
-    const top3 = all.slice(0, 3).map(toRow);
+    const top10 = all.slice(0, 10).map(toRow);
+    if (mode === "top") return top10;
     const idx = all.findIndex((p) => p.id === playerId);
-    if (idx === -1 || idx < 3) return top3;
-    return [...top3, toRow(all[idx], idx)];
+    if (idx === -1 || idx < 10) return top10;
+    return [...top10, toRow(all[idx], idx)];
   }
 
   private buildHost(sql: db.SqlFn): State["host"] {
@@ -954,7 +971,7 @@ export class GameServer extends Server<Env> {
       const round = db.getRound(sql, this.currentRoundId);
       const answer = db.getAnswerByPlayer(sql, this.currentRoundId, playerId);
       // Finalists don't get to vote on their own finale.
-      if (round && answer && (answer.id === round.finalist_a || answer.id === round.finalist_b)) {
+      if (round && answer && db.getRoundFinalists(round).includes(answer.id)) {
         canVoteFinale = false;
       }
     }
@@ -999,10 +1016,14 @@ export class GameServer extends Server<Env> {
       if (this.phase === "ANSWER") {
         out.round.answerCount = db.listAnswers(sql, this.currentRoundId).length;
       }
-      if ((this.phase === "FINALE" || this.phase === "RESULTS") && round.finalist_a && round.finalist_b) {
-        const a = db.getAnswerById(sql, round.finalist_a);
-        const b = db.getAnswerById(sql, round.finalist_b);
-        if (a && b) out.round.finalists = { a: { id: a.id, text: a.text }, b: { id: b.id, text: b.text } };
+      if (this.phase === "FINALE" || this.phase === "RESULTS") {
+        const finalists = db
+          .getRoundFinalists(round)
+          .map((id) => db.getAnswerById(sql, id))
+          .filter((a): a is db.AnswerRow => !!a);
+        if (finalists.length > 0) {
+          out.round.finalists = finalists.map((a) => ({ id: a.id, text: a.text }));
+        }
       }
       if (this.phase === "RESULTS" && this.lastResults) out.round.results = this.lastResults;
     }

@@ -27,8 +27,7 @@ export function runMigrations(sql: SqlFn): void {
     status       TEXT NOT NULL,
     started_at   INTEGER NOT NULL,
     ended_at     INTEGER,
-    finalist_a   TEXT,
-    finalist_b   TEXT,
+    finalists    TEXT,
     winner_ids   TEXT
   )`;
 
@@ -50,17 +49,16 @@ export function runMigrations(sql: SqlFn): void {
     PRIMARY KEY (round_id, player_id)
   )`;
 
-  sql`CREATE TABLE IF NOT EXISTS pairs (
+  sql`CREATE TABLE IF NOT EXISTS vote_groups (
     id        TEXT PRIMARY KEY,
     round_id  TEXT NOT NULL,
     voter_id  TEXT NOT NULL,
-    answer_l  TEXT NOT NULL,
-    answer_r  TEXT NOT NULL,
+    answers   TEXT NOT NULL,
     choice    TEXT,
     shown_at  INTEGER NOT NULL,
     voted_at  INTEGER
   )`;
-  sql`CREATE INDEX IF NOT EXISTS pairs_voter ON pairs (round_id, voter_id)`;
+  sql`CREATE INDEX IF NOT EXISTS vote_groups_voter ON vote_groups (round_id, voter_id)`;
 
   sql`CREATE TABLE IF NOT EXISTS finale_votes (
     round_id  TEXT NOT NULL,
@@ -159,10 +157,13 @@ export type RoundRow = {
   status: "active" | "complete" | "void";
   started_at: number;
   ended_at: number | null;
-  finalist_a: string | null;
-  finalist_b: string | null;
+  finalists: string | null; // JSON array of answer ids
   winner_ids: string | null;
 };
+
+export function getRoundFinalists(round: RoundRow): string[] {
+  return round.finalists ? (JSON.parse(round.finalists) as string[]) : [];
+}
 
 export function insertRound(
   sql: SqlFn,
@@ -180,8 +181,8 @@ export function countRounds(sql: SqlFn): number {
   return sql<{ n: number }>`SELECT COUNT(*) as n FROM rounds`[0].n;
 }
 
-export function setRoundFinalists(sql: SqlFn, id: string, finalistA: string, finalistB: string): void {
-  sql`UPDATE rounds SET finalist_a = ${finalistA}, finalist_b = ${finalistB} WHERE id = ${id}`;
+export function setRoundFinalists(sql: SqlFn, id: string, finalistIds: string[]): void {
+  sql`UPDATE rounds SET finalists = ${JSON.stringify(finalistIds)} WHERE id = ${id}`;
 }
 
 export function completeRound(
@@ -190,13 +191,12 @@ export function completeRound(
   data: {
     endedAt: number;
     status: "complete" | "void";
-    finalistA?: string;
-    finalistB?: string;
+    finalistIds?: string[];
     winnerIds: string[];
   },
 ): void {
   sql`UPDATE rounds SET status = ${data.status}, ended_at = ${data.endedAt},
-      finalist_a = ${data.finalistA ?? null}, finalist_b = ${data.finalistB ?? null},
+      finalists = ${data.finalistIds ? JSON.stringify(data.finalistIds) : null},
       winner_ids = ${JSON.stringify(data.winnerIds)}
       WHERE id = ${id}`;
 }
@@ -274,51 +274,50 @@ export function listPassedPlayerIds(sql: SqlFn, roundId: string): string[] {
   );
 }
 
-// --- pairs ---------------------------------------------------------------
+// --- vote groups -----------------------------------------------------------
 
-export type PairRow = {
+export type VoteGroupRow = {
   id: string;
   round_id: string;
   voter_id: string;
-  answer_l: string;
-  answer_r: string;
-  choice: "l" | "r" | "skip" | null;
+  answers: string; // JSON array of answer ids, in display order
+  choice: string | null; // an answer id | 'skip' | null (open)
   shown_at: number;
   voted_at: number | null;
 };
 
-export function insertPair(
-  sql: SqlFn,
-  p: { id: string; roundId: string; voterId: string; answerL: string; answerR: string; shownAt: number },
-): void {
-  sql`INSERT INTO pairs (id, round_id, voter_id, answer_l, answer_r, shown_at)
-      VALUES (${p.id}, ${p.roundId}, ${p.voterId}, ${p.answerL}, ${p.answerR}, ${p.shownAt})`;
+export function groupAnswerIds(row: VoteGroupRow): string[] {
+  return JSON.parse(row.answers) as string[];
 }
 
-export function getOpenPair(sql: SqlFn, roundId: string, voterId: string): PairRow | undefined {
-  return sql<PairRow>`SELECT * FROM pairs WHERE round_id = ${roundId} AND voter_id = ${voterId}
+export function insertVoteGroup(
+  sql: SqlFn,
+  g: { id: string; roundId: string; voterId: string; answerIds: string[]; shownAt: number },
+): void {
+  sql`INSERT INTO vote_groups (id, round_id, voter_id, answers, shown_at)
+      VALUES (${g.id}, ${g.roundId}, ${g.voterId}, ${JSON.stringify(g.answerIds)}, ${g.shownAt})`;
+}
+
+export function getOpenVoteGroup(sql: SqlFn, roundId: string, voterId: string): VoteGroupRow | undefined {
+  return sql<VoteGroupRow>`SELECT * FROM vote_groups WHERE round_id = ${roundId} AND voter_id = ${voterId}
       AND choice IS NULL ORDER BY shown_at DESC LIMIT 1`[0];
 }
 
-export function getPair(sql: SqlFn, id: string): PairRow | undefined {
-  return sql<PairRow>`SELECT * FROM pairs WHERE id = ${id}`[0];
+export function getVoteGroup(sql: SqlFn, id: string): VoteGroupRow | undefined {
+  return sql<VoteGroupRow>`SELECT * FROM vote_groups WHERE id = ${id}`[0];
 }
 
-export function votePair(sql: SqlFn, id: string, choice: "l" | "r" | "skip", votedAt: number): void {
-  sql`UPDATE pairs SET choice = ${choice}, voted_at = ${votedAt} WHERE id = ${id}`;
+export function voteGroup(sql: SqlFn, id: string, choice: string, votedAt: number): void {
+  sql`UPDATE vote_groups SET choice = ${choice}, voted_at = ${votedAt} WHERE id = ${id}`;
 }
 
-export function listSeenPairs(sql: SqlFn, roundId: string, voterId: string): PairRow[] {
-  return sql<PairRow>`SELECT * FROM pairs WHERE round_id = ${roundId} AND voter_id = ${voterId}`;
-}
-
-export function listPairsForRound(sql: SqlFn, roundId: string): PairRow[] {
-  return sql<PairRow>`SELECT * FROM pairs WHERE round_id = ${roundId}`;
+export function listVoteGroupsForRound(sql: SqlFn, roundId: string): VoteGroupRow[] {
+  return sql<VoteGroupRow>`SELECT * FROM vote_groups WHERE round_id = ${roundId}`;
 }
 
 export function countNonSkipVotesByVoter(sql: SqlFn, roundId: string): Record<string, number> {
   const rows = sql<{ voter_id: string; n: number }>`
-      SELECT voter_id, COUNT(*) as n FROM pairs
+      SELECT voter_id, COUNT(*) as n FROM vote_groups
       WHERE round_id = ${roundId} AND choice IS NOT NULL AND choice != 'skip'
       GROUP BY voter_id`;
   return Object.fromEntries(rows.map((r) => [r.voter_id, r.n]));
@@ -330,7 +329,7 @@ export function upsertFinaleVote(
   sql: SqlFn,
   roundId: string,
   voterId: string,
-  choice: "a" | "b",
+  choice: string,
   votedAt: number,
 ): void {
   sql`INSERT INTO finale_votes (round_id, voter_id, choice, voted_at)
@@ -338,20 +337,18 @@ export function upsertFinaleVote(
       ON CONFLICT(round_id, voter_id) DO UPDATE SET choice = excluded.choice, voted_at = excluded.voted_at`;
 }
 
-export function countFinaleVotes(sql: SqlFn, roundId: string): { a: number; b: number } {
-  const rows = sql<{ choice: "a" | "b"; n: number }>`
+export function countFinaleVotes(sql: SqlFn, roundId: string): Record<string, number> {
+  const rows = sql<{ choice: string; n: number }>`
       SELECT choice, COUNT(*) as n FROM finale_votes WHERE round_id = ${roundId} GROUP BY choice`;
-  const result = { a: 0, b: 0 };
-  for (const r of rows) result[r.choice] = r.n;
-  return result;
+  return Object.fromEntries(rows.map((r) => [r.choice, r.n]));
 }
 
 export function hasFinaleVoted(sql: SqlFn, roundId: string, voterId: string): boolean {
   return sql`SELECT 1 FROM finale_votes WHERE round_id = ${roundId} AND voter_id = ${voterId}`.length > 0;
 }
 
-export function getFinaleVoteChoice(sql: SqlFn, roundId: string, voterId: string): "a" | "b" | undefined {
-  return sql<{ choice: "a" | "b" }>`SELECT choice FROM finale_votes WHERE round_id = ${roundId} AND voter_id = ${voterId}`[0]
+export function getFinaleVoteChoice(sql: SqlFn, roundId: string, voterId: string): string | undefined {
+  return sql<{ choice: string }>`SELECT choice FROM finale_votes WHERE round_id = ${roundId} AND voter_id = ${voterId}`[0]
     ?.choice;
 }
 

@@ -53,14 +53,14 @@ describe("db.ts against a real GameServer Durable Object", () => {
       db.clearPass(sql, "r1", "p2");
       expect(db.hasPassed(sql, "r1", "p2")).toBe(false);
 
-      db.insertPair(sql, { id: "pair1", roundId: "r1", voterId: "p3", answerL: "a1", answerR: "a2", shownAt: 5 });
-      expect(db.getOpenPair(sql, "r1", "p3")?.id).toBe("pair1");
-      db.votePair(sql, "pair1", "l", 6);
-      expect(db.getOpenPair(sql, "r1", "p3")).toBeUndefined();
+      db.insertVoteGroup(sql, { id: "group1", roundId: "r1", voterId: "p3", answerIds: ["a1", "a2"], shownAt: 5 });
+      expect(db.getOpenVoteGroup(sql, "r1", "p3")?.id).toBe("group1");
+      db.voteGroup(sql, "group1", "a1", 6);
+      expect(db.getOpenVoteGroup(sql, "r1", "p3")).toBeUndefined();
       expect(db.countNonSkipVotesByVoter(sql, "r1")).toEqual({ p3: 1 });
 
-      db.upsertFinaleVote(sql, "r1", "p3", "a", 7);
-      expect(db.countFinaleVotes(sql, "r1")).toEqual({ a: 1, b: 0 });
+      db.upsertFinaleVote(sql, "r1", "p3", "a1", 7);
+      expect(db.countFinaleVotes(sql, "r1")).toEqual({ a1: 1 });
       expect(db.hasFinaleVoted(sql, "r1", "p3")).toBe(true);
 
       db.insertScoreEvent(sql, "r1", "p1", "walkover", 100);

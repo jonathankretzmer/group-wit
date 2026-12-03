@@ -1,9 +1,9 @@
 import { useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router";
 import { useGame } from "../useGame";
-import { getHostToken } from "../idStore";
+import { getHostToken, setHostDefaults } from "../idStore";
 import { Countdown } from "../components/Countdown";
-import type { State } from "../../shared/protocol";
+import { DEFAULT_SETTINGS, type Settings, type State } from "../../shared/protocol";
 
 type LibraryMeta = { id: string; name: string; description: string; promptCount: number };
 
@@ -128,11 +128,11 @@ export function Host() {
           <SettingsPanel
             key={phase}
             currentLibraryIds={state.host.libraryIds}
-            currentNumRounds={state.host.settings.numRounds}
-            currentUseTimer={state.host.settings.useTimer}
-            onSave={(libraryIds, numRounds, useTimer) => {
+            currentSettings={state.host.settings}
+            onSave={(libraryIds, settings) => {
               send({ type: "host.setLibraries", libraryIds });
-              send({ type: "host.settings", settings: { numRounds, useTimer } });
+              send({ type: "host.settings", settings });
+              setHostDefaults({ libraryIds, settings });
               setSettingsOpen(false);
             }}
           />
@@ -200,21 +200,25 @@ function PlayerList({
   );
 }
 
+const MIN_VOTING_OPTIONS = 2;
+const MAX_VOTING_OPTIONS = 8;
+
 function SettingsPanel({
   currentLibraryIds,
-  currentNumRounds,
-  currentUseTimer,
+  currentSettings,
   onSave,
 }: {
   currentLibraryIds: string[];
-  currentNumRounds: number;
-  currentUseTimer: boolean;
-  onSave: (libraryIds: string[], numRounds: number, useTimer: boolean) => void;
+  currentSettings: Settings;
+  onSave: (libraryIds: string[], settings: Partial<Settings>) => void;
 }) {
   const [libraries, setLibraries] = useState<LibraryMeta[]>([]);
   const [libraryIds, setLibraryIds] = useState<string[]>(currentLibraryIds);
-  const [numRounds, setNumRounds] = useState(currentNumRounds);
-  const [useTimer, setUseTimer] = useState(currentUseTimer);
+  const [numRounds, setNumRounds] = useState(currentSettings.numRounds);
+  const [useTimer, setUseTimer] = useState(currentSettings.useTimer);
+  const [votingGroupSize, setVotingGroupSize] = useState(currentSettings.votingGroupSize);
+  const [extraVoting, setExtraVoting] = useState(currentSettings.extraVoting);
+  const [finaleDramaRound, setFinaleDramaRound] = useState(currentSettings.finaleDramaRound);
 
   useEffect(() => {
     fetch("/api/libraries")
@@ -228,6 +232,19 @@ function SettingsPanel({
 
   function setRounds(n: number) {
     setNumRounds(Math.min(MAX_ROUNDS, Math.max(MIN_ROUNDS, n)));
+  }
+
+  function setVotingOptions(n: number) {
+    setVotingGroupSize(Math.min(MAX_VOTING_OPTIONS, Math.max(MIN_VOTING_OPTIONS, n)));
+  }
+
+  function resetToDefaults() {
+    setLibraryIds([]);
+    setNumRounds(DEFAULT_SETTINGS.numRounds);
+    setUseTimer(DEFAULT_SETTINGS.useTimer);
+    setVotingGroupSize(DEFAULT_SETTINGS.votingGroupSize);
+    setExtraVoting(DEFAULT_SETTINGS.extraVoting);
+    setFinaleDramaRound(DEFAULT_SETTINGS.finaleDramaRound);
   }
 
   return (
@@ -275,13 +292,55 @@ function SettingsPanel({
           Use a timer for answer/vote/finale phases
         </label>
       </div>
-      <button
-        className="btn-primary"
-        disabled={libraryIds.length === 0}
-        onClick={() => onSave(libraryIds, numRounds, useTimer)}
-      >
-        Save settings
-      </button>
+      <div className="field">
+        <label htmlFor="host-voting-options">Number of Voting Options</label>
+        <div className="stepper">
+          <button type="button" onClick={() => setVotingOptions(votingGroupSize - 1)} aria-label="Fewer voting options">
+            −
+          </button>
+          <input
+            id="host-voting-options"
+            type="number"
+            min={MIN_VOTING_OPTIONS}
+            max={MAX_VOTING_OPTIONS}
+            value={votingGroupSize}
+            onChange={(e) => setVotingOptions(Number(e.target.value) || MIN_VOTING_OPTIONS)}
+          />
+          <button type="button" onClick={() => setVotingOptions(votingGroupSize + 1)} aria-label="More voting options">
+            +
+          </button>
+        </div>
+      </div>
+      <div className="field">
+        <label className="checkbox-row">
+          <input type="checkbox" checked={extraVoting} onChange={(e) => setExtraVoting(e.target.checked)} />
+          Extra Voting — show each player more than one voting set
+        </label>
+      </div>
+      <div className="field">
+        <label className="checkbox-row">
+          <input
+            type="checkbox"
+            checked={finaleDramaRound}
+            onChange={(e) => setFinaleDramaRound(e.target.checked)}
+          />
+          Finale Drama Round! — vote again on the top answers on the shared screen
+        </label>
+      </div>
+      <div className="control-group">
+        <button
+          className="btn-primary"
+          disabled={libraryIds.length === 0}
+          onClick={() =>
+            onSave(libraryIds, { numRounds, useTimer, votingGroupSize, extraVoting, finaleDramaRound })
+          }
+        >
+          Save settings
+        </button>
+        <button type="button" className="btn-quiet" onClick={resetToDefaults}>
+          Reset to defaults
+        </button>
+      </div>
     </div>
   );
 }
