@@ -178,31 +178,6 @@ a {
   box-shadow: var(--shadow);
 }
 
-.corner-cluster {
-  position: fixed;
-  top: 1rem;
-  right: 1rem;
-  z-index: 5;
-  display: flex;
-  align-items: center;
-  gap: 0.6rem;
-  margin: 0;
-  width: auto;
-}
-
-.corner-cluster img {
-  display: block;
-  border-radius: 0.3rem;
-  border: 1px solid var(--line);
-  background: var(--surface);
-}
-
-.corner-cluster img.brand-mark {
-  border: none;
-  background: none;
-  border-radius: 0;
-}
-
 .round-tag {
   font-family: var(--font-mono);
   font-size: 0.85rem;
@@ -704,6 +679,40 @@ button.tap-target[aria-pressed="true"] {
   align-self: flex-start;
 }
 
+.display-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1.5rem;
+  flex-wrap: wrap;
+  width: 100%;
+  padding-bottom: 1.25rem;
+  border-bottom: 1px solid var(--line);
+}
+
+.display-header-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+
+.display-header-title {
+  font-family: var(--font-display);
+  font-size: 1.3rem;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+}
+
+.display-header-join {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.display-header-join .join-url {
+  font-size: 0.9rem;
+}
+
 .display-page .countdown {
   font-size: 3rem;
 }
@@ -745,6 +754,50 @@ button.tap-target[aria-pressed="true"] {
   text-align: center;
   gap: 1rem;
   padding: 2rem 0;
+}
+
+.display-hero-lobby {
+  padding: 1.5rem 0 2.5rem;
+}
+
+.display-hero-lobby h2 {
+  font-size: clamp(1.6rem, 3vw, 2.2rem);
+  margin: 0;
+}
+
+.eyebrow {
+  font-family: var(--font-mono);
+  font-size: 0.8rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin: 0;
+}
+
+.lobby-count {
+  font-size: 1.1rem;
+  color: var(--ink-soft);
+}
+
+.pulse-dot {
+  display: block;
+  width: 0.65rem;
+  height: 0.65rem;
+  border-radius: 50%;
+  background: var(--accent);
+  animation: pulse-dot 1.6s ease-in-out infinite;
+}
+
+@keyframes pulse-dot {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.4;
+    transform: scale(1.4);
+  }
 }
 
 .display-page .tap-targets {
