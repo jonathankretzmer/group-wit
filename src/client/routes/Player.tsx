@@ -151,7 +151,7 @@ export function Player() {
         (me?.lastRound ? <ResultsPane summary={me.lastRound} /> : <p>No points this round.</p>)}
 
       {(phase === "LOBBY" || phase === "RESULTS") && state!.leaderboard && (
-        <PlayerLeaderboard rows={state!.leaderboard} />
+        <PlayerLeaderboard rows={state!.leaderboard} playerId={playerId} />
       )}
 
       {phase === "ENDED" && (
@@ -334,7 +334,7 @@ function ResultsPane({ summary }: { summary: PlayerRoundSummary }) {
   );
 }
 
-function PlayerLeaderboard({ rows }: { rows: LeaderRow[] }) {
+function PlayerLeaderboard({ rows, playerId }: { rows: LeaderRow[]; playerId: string }) {
   const top10 = rows.length > 10 ? rows.slice(0, 10) : rows;
   const myRow = rows.length > 10 ? rows[rows.length - 1] : undefined;
   return (
@@ -342,7 +342,7 @@ function PlayerLeaderboard({ rows }: { rows: LeaderRow[] }) {
       <p className="panel-title">Leaderboard</p>
       <ol className="leaderboard">
         {top10.map((r) => (
-          <li key={r.playerId} className={r.rank === 1 ? "rank-1" : undefined}>
+          <li key={r.playerId} className={r.playerId === playerId ? "you" : undefined}>
             <span className="rank">#{r.rank}</span>
             <span className="name">{r.nickname}</span>
             <span className="score">{r.score}</span>
@@ -353,7 +353,7 @@ function PlayerLeaderboard({ rows }: { rows: LeaderRow[] }) {
         <>
           <p className="round-tag">{myRow.rank - 1} players ahead of you</p>
           <ol className="leaderboard">
-            <li>
+            <li className="you">
               <span className="rank">#{myRow.rank}</span>
               <span className="name">{myRow.nickname}</span>
               <span className="score">{myRow.score}</span>

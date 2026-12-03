@@ -537,6 +537,12 @@ button.tap-target[aria-pressed="true"] {
   background: color-mix(in srgb, var(--accent) 12%, var(--surface));
 }
 
+.leaderboard li.you {
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 12%, var(--surface));
+  font-weight: 700;
+}
+
 .leaderboard .rank {
   font-family: var(--font-mono);
   color: var(--ink-soft);
